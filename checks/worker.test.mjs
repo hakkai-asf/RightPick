@@ -204,6 +204,33 @@ test("provider errors never relay raw response text", async () => {
   assert.doesNotMatch(result.error, /private-reply|fixture-value/);
 });
 
+test("preview accepts short provider answers in numeric, quoted, array and fenced formats", async () => {
+  const preview = { ...question, kind: "preview", options: [] };
+  const cases = [
+    ["96", { text: "96", alternatives: ["96"] }],
+    ["96.", { text: "96", alternatives: ["96"] }],
+    ["Answer: 96", { text: "96", alternatives: ["96"] }],
+    ["9007199254740993", { text: "9007199254740993", alternatives: ["9007199254740993"] }],
+    ["```json\n[96, \"96.0\"]\n```", { text: "96", alternatives: ["96", "96.0"] }],
+    ["\"Mars\"", { text: "Mars", alternatives: ["Mars"] }],
+    ["Mercury", { text: "Mercury", alternatives: ["Mercury"] }],
+    ["true", { text: "true", alternatives: ["true"] }],
+    ["96\nExplanation: multiply 12 by 8.", null],
+    ["I cannot determine the answer", null],
+    ["null", null],
+    ["[\"96\"", null]
+  ];
+  for (const [text, answer] of cases) {
+    const { send } = boot({
+      settings: { apiKey: dummyKey, enabled: true, consentVersion: 1 },
+      response: () => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }] })
+    });
+    const result = await send(preview, player);
+    assert.equal(result.ok, true, text);
+    assert.deepEqual(result.answer, answer, text);
+  }
+});
+
 test("the worker rejects oversized provider replies", async () => {
   const { send } = boot({ settings: { apiKey: dummyKey },
     response: () => new Response("A".repeat(256 * 1024 + 1)) });

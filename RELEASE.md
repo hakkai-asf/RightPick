@@ -2,6 +2,11 @@
 
 The source is published under the [MIT license](LICENSE) for unpacked installation. RightPick is independent of Kahoot and is not listed on the Chrome Web Store.
 
+## 2.10.6
+
+- Analyzes the question-only screen separately, then carries the prediction through the transition to the choices. A clear local match highlights the answer without another provider request. If the prediction is missing or ambiguous, the assistant can use the visible choices.
+- Accepts short numeric, quoted, and fenced preview responses. Equivalent decimal spellings match exactly, while different numbers are never treated as spelling variations.
+
 ## 2.10.5
 
 - Credits creator Harry Lagto (Hakkai) and adds a public gallery, platform-specific install steps, and a troubleshooting guide.

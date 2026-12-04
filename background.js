@@ -513,27 +513,39 @@ async function generate(provider, profile, instruction, text, image, parentSigna
   }, parentSignal);
 }
 
+function parseTextAnswer(answer, preview) {
+  const response = answer.trim().replace(/^```(?:json|text)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i, "$1").trim()
+    .replace(/^(?:final answer|answer)\s*:[ \t]*/i, "");
+  let value;
+  try { value = /^[+-]?\d+(?:\.\d+)?$/.test(response) ? response : JSON.parse(response); } catch {
+    // Some models return the label itself. A preview may use a single short line,
+    // but an invalid array, refusal or explanation must wait for the actual choices.
+    const bareLabel = /^[+−-]?[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} \t.,'’()&/+−%°-]*$/u;
+    value = preview && bareLabel.test(response) && !/\b(?:because|cannot determine|need (?:the )?choices)\b/i.test(response) ?
+      response.replace(/\.$/, "") : null;
+  }
+  const labels = preview && Array.isArray(value) ? value : [value];
+  if (!labels.length || labels.length > 3) return null;
+  const limit = preview ? 80 : 150;
+  const alternatives = [];
+  for (const label of labels) {
+    const text = typeof label === "boolean" || (typeof label === "number" && Number.isSafeInteger(label)) ?
+      String(label) : label;
+    if (typeof text !== "string" || !text.trim() || text.length > limit || /[\r\n]/.test(text)) return null;
+    alternatives.push(text.trim());
+  }
+  return preview ? { text: alternatives[0], alternatives: [...new Set(alternatives)] } : { text: alternatives[0] };
+}
+
 function parseAnswer(kind, answer, options) {
-  const textAnswer = kind === "text" || kind === "preview";
-  const message = "The model returned an invalid " + (textAnswer ? "text answer." : "option selection.");
-  if (textAnswer) {
-    let text;
-    try { text = JSON.parse(answer); } catch { throw new Error(message); }
-    if (kind === "preview") {
-      if (text === null) return null;
-      const labels = Array.isArray(text) ? text : [text];
-      if (!labels.length || labels.length > 3 || labels.some(label =>
-        typeof label !== "string" || !label.trim() || label.length > 80 || /[\r\n]/.test(label)
-      )) return null;
-      const alternatives = [...new Set(labels.map(label => label.trim()))];
-      return { text: alternatives[0], alternatives };
-    }
-    if (typeof text !== "string" || !text.trim() || text.length > 150 || /[\r\n]/.test(text)) {
-      throw new Error(message);
-    }
-    return { text: text.trim() };
+  if (kind === "preview") return parseTextAnswer(answer, true);
+  if (kind === "text") {
+    const result = parseTextAnswer(answer, false);
+    if (result) return result;
+    throw new Error("The model returned an invalid text answer.");
   }
 
+  const message = "The model returned an invalid option selection.";
   let indices;
   if (kind === "multi") {
     try { indices = JSON.parse(answer); } catch { throw new Error(message); }
@@ -559,8 +571,9 @@ async function solve(message) {
     choice: "Return only the single correct option index digit (0, 1, 2, or 3).",
     multi: "Return only a JSON array containing all correct option index digits, for example [0,2].",
     text: "Return only a JSON string containing the shortest exact answer to type.",
-    preview: "The choices are not visible yet. Return a JSON array with the shortest exact answer first, " +
-      "then up to two genuinely equivalent labels that a quiz might use. Do not add related answers. " +
+    preview: "The choices are not visible yet. Return only one short answer as a JSON string " +
+      'or number, for example "Mars" or 96. Only if useful, return an array of up to three equivalent ' +
+      "labels for the same answer, with the shortest first. Do not add explanations or related answers. " +
       "Return JSON null if the answer depends on the missing options, requires multiple choices, " +
       "or cannot be answered confidently from the information given."
   };

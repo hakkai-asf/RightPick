@@ -12,6 +12,8 @@
   const questionSelector = selector("block-title") + "," + introSelector;
   const textSelector = selector("text-answer-input");
   const multiSelector = selector("multi-select-submit-button");
+  const isQuestionIntro = () => /^\/getready\/?$/.test(location.pathname);
+  const isAnswerScreen = () => /^\/gameblock\/?$/.test(location.pathname);
   const buttonSelector = "button, input[type=button], input[type=submit], [role=button], [role=checkbox]";
   const answerSelector = [0, 1, 2, 3].map(index => selector("answer-" + index)).join(",");
   const headingSelector = "h1,h2,h3,h4,h5,h6,[role=heading]";
@@ -22,6 +24,7 @@
   let settings;
   let current;
   let prediction;
+  let wasQuestionIntro = false;
   let missingSince = null;
   let scanScheduled = false;
   let initializedByBroadcast = false;
@@ -607,7 +610,7 @@
     if (options.length >= 2 && options.every(option => option.text)) return options;
 
     const main = findVisible(document, "main,[role=main]");
-    if (!main || location.pathname !== "/gameblock") return options;
+    if (!main || !isAnswerScreen()) return options;
     const labeled = new Map();
     for (const button of main.querySelectorAll(buttonSelector)) {
       if (!visible(button)) continue;
@@ -624,20 +627,23 @@
   function isQuestionHeading(heading) {
     return visible(heading) && Boolean(textOf(heading)) &&
       !heading.closest(answerSelector + ",header,nav") &&
-      !/^(?:question\s+\d+\s+of\s+\d+|quiz(?:,\s*\d+\s+of\s+\d+)?|true or false|type answer)$/i.test(textOf(heading));
+      !/^(?:get ready[.!…]*|question\s+\d+(?:\s+of\s+\d+)?|quiz(?:,\s*\d+\s+of\s+\d+)?|true or false|type answer)$/i.test(textOf(heading));
   }
 
-  function findHeading(controls = []) {
-    if (!controls.length) {
-      const intro = document.querySelector(introSelector);
-      if (intro?.textContent.trim()) return intro;
+  function findHeading(controls, onIntro) {
+    if (onIntro) {
+      const intro = [...document.querySelectorAll(introSelector)].find(element =>
+        element.textContent.trim() && !element.closest("[hidden], [aria-hidden=true], [inert]"));
+      if (intro) return intro;
     }
     const specified = findVisible(document, questionSelector);
     if (specified) return specified;
 
-    if (!controls.length && location.pathname === "/gameblock") {
+    if (!controls.length && (onIntro || isAnswerScreen())) {
       const main = findVisible(document, "main,[role=main]");
-      return main && [...main.querySelectorAll(headingSelector)].findLast(isQuestionHeading);
+      const headings = [...(main || document.body).querySelectorAll(headingSelector)].filter(isQuestionHeading);
+      return headings.findLast(heading => /^(?:\d+[.)]\s+)|[?？]$/.test(textOf(heading))) ||
+        (main && headings.at(-1));
     }
     for (let scope = controls[0]?.parentElement; scope; scope = scope.parentElement) {
       if (!controls.every(control => scope.contains(control))) continue;
@@ -678,27 +684,33 @@
   }
 
   function readPrompt(controls = []) {
-    if (location.pathname.startsWith("/answer/")) return null;
-    const heading = findHeading(controls);
-    const tabQuestion = /^(\d+\.\s+\S.+?)\s+-\s+Kahoot!?$/i.exec(document.title)?.[1];
+    const onIntro = isQuestionIntro();
+    if (!onIntro && !isAnswerScreen()) return null;
+    const heading = findHeading(controls, onIntro);
+    const tabQuestion = /^(\d+[.)]\s+\S.*?)\s+[-–—]\s+Kahoot!?$/i.exec(document.title)?.[1];
     const introText = heading?.matches(introSelector) ? heading.textContent.replace(/\s+/g, " ").trim() : "";
     const question = textOf(heading) || introText || tabQuestion || "";
     const imageUrl = question || controls.length ? findImage(heading, controls) : undefined;
     if (!question && !imageUrl) return null;
-    const key = question.replace(/^\d+\.\s+/, "").normalize("NFKC").toLowerCase();
+    const numbered = /^(\d+)[.)]\s+/.exec(question);
+    const key = question.replace(/^\d+[.)]\s+/, "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
     const imageKey = imageUrl ? new URL(imageUrl).pathname : "";
-    return { heading, question, key, imageUrl, imageKey };
+    const roundRoot = heading?.closest("[data-question-id],[data-block-id]") ||
+      controls[0]?.closest("[data-question-id],[data-block-id]");
+    const roundId = roundRoot?.dataset.questionId || roundRoot?.dataset.blockId || "";
+    return { question, key, imageUrl, imageKey, number: numbered?.[1], roundId };
   }
 
   function readRound() {
     waitingFor = undefined;
+    if (!isAnswerScreen()) return null;
     const textMarker = findVisible(document, textSelector);
     const input = textMarker?.matches("input,textarea") ? textMarker :
       textMarker && findVisible(textMarker, "input,textarea");
     const options = input ? [] : readOptions();
     if (!input && (options.length < 2 || options.some(option => !option.text))) {
       if (options.length >= 2) waitingFor = "Answer text is hidden. The host can show questions and answers on player devices.";
-      else if (location.pathname === "/gameblock") waitingFor = "Waiting for answer buttons…";
+      else waitingFor = "Waiting for answer buttons…";
       return null;
     }
 
@@ -712,10 +724,7 @@
     }
 
     const choices = options.map(({ index, text }) => ({ index, text }));
-    const roundRoot = prompt.heading?.closest("[data-question-id],[data-block-id]") ||
-      controls[0].closest("[data-question-id],[data-block-id]");
-    const roundId = roundRoot?.dataset.questionId || roundRoot?.dataset.blockId || "";
-    const signature = JSON.stringify([location.pathname, roundId, kind, prompt.question, choices, prompt.imageKey]);
+    const signature = JSON.stringify([prompt.roundId, kind, prompt.question, choices, prompt.imageKey]);
     return { signature, kind, prompt, choices, options, input };
   }
 
@@ -754,8 +763,14 @@
   }
 
   function answerKey(text) {
-    return text.normalize("NFKC").toLowerCase().replace(/^\s*the\s+/, "")
+    const label = text.normalize("NFKC").toLowerCase().replace(/^\s*the\s+/, "")
       .replace(/[’‘]/g, "'").replace(/[.!?]\s*$/, "").replace(/\s+/g, " ").trim();
+    const number = /^([+−-]?)(\d*)(?:\.(\d+))?$/.exec(label);
+    if (!number || !(number[2] || number[3])) return label;
+    const whole = number[2].replace(/^0+/, "") || "0";
+    const fraction = number[3]?.replace(/0+$/, "") || "";
+    const negative = /[-−]/.test(number[1]) && (whole !== "0" || fraction);
+    return (negative ? "-" : "") + whole + (fraction ? "." + fraction : "");
   }
 
   function variantScore(expected, option) {
@@ -783,22 +798,23 @@
     return edits <= maxEdits ? 1 - edits / length : 0;
   }
 
-  function matchPreparedChoice(alternatives, choices, exactOnly) {
+  function matchPreparedChoice(alternatives, choices) {
     const labels = alternatives.map(answerKey).filter(Boolean);
     const scored = choices.map(choice => {
       const option = answerKey(choice.text);
-      const score = exactOnly ? Number(labels.includes(option)) :
-        Math.max(0, ...labels.map(label => variantScore(label, option)));
+      const score = Math.max(0, ...labels.map(label => variantScore(label, option)));
       return { index: choice.index, score };
     }).sort((left, right) => right.score - left.score);
     const [best, runnerUp] = scored;
-    if (!best?.score || best.score === runnerUp?.score) return null;
+    if (!best || best.score < 0.85 || best.score === runnerUp?.score) return null;
     if (best.score !== 1 && runnerUp?.score && best.score - runnerUp.score < 0.1) return null;
     return best.index;
   }
 
   function samePrompt(earlier, later) {
-    return earlier?.key === later.key && earlier.imageKey === later.imageKey;
+    if (!earlier || !later || earlier.key !== later.key || earlier.imageKey !== later.imageKey) return false;
+    if (earlier.number && later.number) return earlier.number === later.number;
+    return !earlier.roundId || !later.roundId || earlier.roundId === later.roundId;
   }
 
   function startPrediction(prompt) {
@@ -818,22 +834,22 @@
     });
   }
 
-  function showPreview(prompt) {
-    if (!samePrompt(prediction?.prompt, prompt)) startPrediction(prompt);
+  function showPreview(prompt, force) {
+    if (!samePrompt(prediction?.prompt, prompt) || (force && prediction.ready)) startPrediction(prompt);
     const result = prediction.ready;
     if (result?.error) return setStatus(result.error, "error");
     if (result?.answer) return setStatus("Answer prepared · waiting for choices", "success");
     setStatus(result ? "Waiting for choices to solve…" : "Analyzing question early…");
   }
 
-  function answerFromPrediction(snapshot, result, exactOnly = false) {
+  function answerFromPrediction(snapshot, result) {
     const predicted = result?.answer?.text;
     if (!predicted || snapshot.kind === "multi") return null;
     if (snapshot.kind === "text") {
       const limit = snapshot.input.maxLength;
       return limit >= 0 && predicted.length > limit ? null : { ...result, early: true };
     }
-    const index = matchPreparedChoice(result.answer.alternatives || [predicted], snapshot.choices, exactOnly);
+    const index = matchPreparedChoice(result.answer.alternatives || [predicted], snapshot.choices);
     if (index === null) return null;
     return { ...result, answer: { indices: [index] }, early: true };
   }
@@ -849,7 +865,7 @@
     if (!stage || stage.ready || snapshot.kind === "multi") return withChoices;
 
     const pendingPreview = stage.result.then(result => {
-      const match = answerFromPrediction(snapshot, result, true);
+      const match = answerFromPrediction(snapshot, result);
       if (!match) throw new Error("Preview needs the answer choices.");
       return match;
     });
@@ -896,6 +912,17 @@
   function scan(force = false) {
     if (!settings?.enabled || !settings.hasKey) return;
 
+    const onIntro = isQuestionIntro();
+    if (onIntro && !wasQuestionIntro) {
+      current = undefined;
+      prediction = undefined;
+      lastTiming = "";
+      clearOutlines();
+    } else if (!onIntro && !isAnswerScreen()) {
+      prediction = undefined;
+    }
+    wasQuestionIntro = onIntro;
+
     const snapshot = readRound();
     if (!snapshot) {
       missingSince ??= performance.now();
@@ -911,9 +938,8 @@
         clearOutlines();
         if (status !== "Kahoot confirmed the answer") setStatus("Ready");
       }
-      if (!preview && performance.now() - missingSince >= 250) prediction = undefined;
       if (preview?.question && !sameQuestion &&
-          !waitingFor?.startsWith("Answer text is hidden")) showPreview(preview);
+          !waitingFor?.startsWith("Answer text is hidden")) showPreview(preview, force);
       else if (waitingFor && status !== waitingFor) setStatus(waitingFor);
       else if (force && !waitingFor) setStatus("No supported question is visible.");
       else if (!waitingFor && /^(Waiting for|Analyzing question early|Answer prepared|Answer text is hidden)/.test(status)) setStatus("Ready");
