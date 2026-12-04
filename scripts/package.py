@@ -1,4 +1,4 @@
-"""Build a reproducible, allowlisted ZIP for unpacked installation."""
+"""Build a reproducible, allowlisted RightPick ZIP."""
 
 import argparse
 import json
@@ -7,20 +7,25 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = tuple((ROOT / "scripts" / "extension-files.txt").read_text(encoding="utf-8").splitlines())
+UNPACKED_DOCS = {"README.md", "PRIVACY.md", "RELEASE.md"}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--store", action="store_true", help="Omit unpacked-install documentation from the ZIP.")
     parser.add_argument("destination", type=Path, nargs="?")
     args = parser.parse_args()
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     if manifest["manifest_version"] != 3:
         parser.error("Expected a Manifest V3 extension")
-    output = args.destination or ROOT / "dist" / f"rightpick-{manifest['version']}.zip"
+    suffix = "-store" if args.store else ""
+    output = args.destination or ROOT / "dist" / f"rightpick-{manifest['version']}{suffix}.zip"
     output.parent.mkdir(parents=True, exist_ok=True)
 
     contents = {}
     for name in FILES:
+        if args.store and name in UNPACKED_DOCS:
+            continue
         if Path(name).name != name or not name:
             parser.error(f"Invalid release file: {name}")
         source = ROOT / name

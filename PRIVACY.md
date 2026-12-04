@@ -2,6 +2,8 @@
 
 RightPick by Hakkai is an independent browser extension. It is not affiliated with or endorsed by Kahoot! AS or any of the AI providers it supports.
 
+Last updated December 4, 2026.
+
 ## What RightPick uses
 
 - When you acknowledge the data notice and start RightPick, it reads visible question text and answer choices on the Kahoot player page. If question images are enabled, it can also fetch a question image from the Kahoot image CDN.
@@ -9,6 +11,12 @@ RightPick by Hakkai is an independent browser extension. It is not affiliated wi
 - The key is sent only to its provider as request authentication. RightPick uses Chrome's local extension storage for keys, model selections, preferences, and the data notice acknowledgment. Browser storage is not a password vault. Use a dedicated API key and limit its quota where your provider allows.
 - Answer counts and timings are held in session storage. RightPick does not persist quiz questions or answers, collect analytics, use a relay run by the developer, or forward your key to other providers. There is no account or sync service run by RightPick.
 - On other websites, clicking RightPick gives it temporary access to display the glass dashboard in that tab. The panel does not read or send the website's content. Provider keys can be entered in the browser-owned popup outside Kahoot.
+
+## Sharing and retention
+
+RightPick uses the quiz content and API credential to generate suggestions or test the selected provider connection. The extension sends them directly to the selected provider over HTTPS. When images are enabled, it may retrieve the question image from Kahoot's image CDN before forwarding the image to the provider. RightPick does not sell data or use it for advertising, profiling, or tracking.
+
+Local settings and saved credentials stay in the browser profile until you remove them or uninstall the extension. Session counters are cleared when the browser session ends. RightPick keeps quiz content and generated answers only temporarily to display suggestions. Providers may retain requests under their own terms and account settings.
 
 ## Providers
 
@@ -21,3 +29,5 @@ Avoid sending student names, identifiers, or other personal information in quest
 ## Your controls
 
 **Stop** cancels pending extension requests and keeps RightPick from sending new quiz requests. It cannot retract a request a provider already received. Turn off **Include question images** to send text only. Use **Remove key** beside the selected provider to delete the local key or remove RightPick to clear all its locally stored settings. To invalidate a key itself, revoke it in your provider account. **Reset** clears the session counters.
+
+For privacy questions, contact the maintainer through [RightPick on GitHub](https://github.com/hakkai-asf/RightPick/issues). Issues are public. Keep API keys and private quiz content out of reports.
