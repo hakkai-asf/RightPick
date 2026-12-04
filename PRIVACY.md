@@ -1,0 +1,22 @@
+# RightPick privacy notice
+
+RightPick by Hakkai is an independent browser extension. It is not affiliated with or endorsed by Kahoot! AS or any of the AI providers it supports.
+
+## What RightPick uses
+
+- When you acknowledge the data notice and start RightPick, it reads visible question text and answer choices on the Kahoot player page. If question images are enabled, it can also fetch a question image from the Kahoot image CDN.
+- It sends the question, choices, and optional image over HTTPS to the selected AI service. An early question and its later version with choices may result in two requests. The **Test key** button sends a short test prompt, with no quiz content.
+- The key is sent only to its provider as request authentication. RightPick uses Chrome's local extension storage for keys, model selections, preferences, and the data notice acknowledgment. Browser storage is not a password vault. Use a dedicated API key and limit its quota where your provider allows.
+- Answer counts and timings are held in session storage. RightPick does not persist quiz questions or answers, collect analytics, use a relay run by the developer, or forward your key to other providers. There is no account or sync service run by RightPick.
+
+## Providers
+
+Your provider handles requests under its own privacy and retention terms. OpenRouter can route a request to another model provider. Check the policy and data controls for the account you use before sending data.
+
+Avoid sending student names, identifiers, or other personal information in questions or images. Gemini's API terms restrict clients likely to be accessed by minors.
+
+[Google Gemini API terms](https://ai.google.dev/gemini-api/terms) · [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data) · [Anthropic privacy center](https://privacy.claude.com/) · [OpenRouter data collection](https://openrouter.ai/docs/guides/privacy/data-collection)
+
+## Your controls
+
+**Stop** cancels pending extension requests and keeps RightPick from sending new quiz requests. It cannot retract a request a provider already received. Turn off **Include question images** to send text only. Use **Remove key** beside the selected provider to delete the local key or remove RightPick to clear all its locally stored settings. To invalidate a key itself, revoke it in your provider account. **Reset** clears the session counters.

@@ -1,0 +1,5 @@
+* text=auto
+/install.cmd text eol=crlf
+/install.sh text eol=lf
+/scripts/extension-files.txt text eol=lf
+*.png binary

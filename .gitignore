@@ -1,0 +1,14 @@
+.env
+.env.*
+*.pem
+*.key
+*.crx
+*.zip
+*.har
+*.log
+__pycache__/
+.brave*/
+*profile*/
+dist/
+outputs/
+work/

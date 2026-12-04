@@ -1,0 +1,12 @@
+manifest.json
+background.js
+providers.js
+content.js
+popup.html
+popup.js
+popup.css
+icon128.png
+README.md
+PRIVACY.md
+RELEASE.md
+LICENSE

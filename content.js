@@ -1,0 +1,1036 @@
+(() => {
+  "use strict";
+
+  const release = chrome.runtime.getManifest().version;
+  if (globalThis.rightPickDashboard?.release === release &&
+      globalThis.rightPickDashboard.runtime === chrome.runtime) return;
+  globalThis.rightPickDashboard = { release, runtime: chrome.runtime };
+
+  const attribute = "data-functional-selector";
+  const selector = name => "[" + attribute + '="' + name + '"]';
+  const introSelector = selector("question-block-title");
+  const questionSelector = selector("block-title") + "," + introSelector;
+  const textSelector = selector("text-answer-input");
+  const multiSelector = selector("multi-select-submit-button");
+  const buttonSelector = "button, input[type=button], input[type=submit], [role=button], [role=checkbox]";
+  const answerSelector = [0, 1, 2, 3].map(index => selector("answer-" + index)).join(",");
+  const headingSelector = "h1,h2,h3,h4,h5,h6,[role=heading]";
+  const keyMissing = "API key required · open Settings → AI setup";
+  const outline = "5px solid #00ff00";
+  const outlines = new Map();
+
+  let settings;
+  let current;
+  let prediction;
+  let missingSince = null;
+  let scanScheduled = false;
+  let initializedByBroadcast = false;
+  let toggling = false;
+  let status = "Loading settings…";
+  let statusLevel = "normal";
+  let waitingFor;
+  let lastTiming = "";
+
+  const hud = document.createElement("div");
+  const owner = crypto.randomUUID();
+  document.documentElement.dataset.rightpickStatusOwner = owner;
+  const shadow = hud.attachShadow({ mode: "closed" });
+  function ui(tag, className = "", text = "") {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  const panel = ui("section", "panel glass");
+  const pill = ui("span", "status-pill glass");
+  const dashboard = ui("div");
+  const settingsView = ui("div", "settings-view");
+  const preferences = ui("form", "preferences");
+  const preferenceFields = ui("fieldset", "tile preference-fields");
+  const panelTitle = ui("h2", "", "RightPick");
+  const panelHeader = ui("header", "header");
+  const panelBrand = ui("div", "brand");
+  const panelMark = ui("span", "mark", "✓");
+  const panelName = ui("div");
+  const panelSubtitle = ui("p", "subtitle", "Kahoot AI Answer Assistant");
+  const panelActions = ui("div", "actions");
+  const panelSite = ui("h3", "site", "You’re on Kahoot");
+  const panelConnection = ui("section", "tile connection");
+  const panelStatus = ui("p", "status");
+  const panelTiming = ui("p", "timing");
+  const panelHelp = ui("p", "help");
+  const panelClose = ui("button", "close", "×");
+  const panelSettings = ui("button", "", "Settings");
+  const panelPower = ui("button", "power");
+  const panelConsent = ui("label", "data-notice");
+  const acceptDataNotice = ui("input");
+  const panelHero = ui("section", "tile hero");
+  const panelHeroHeader = ui("div", "hero-header");
+  const panelPhase = ui("span", "phase", "Loading");
+  const panelModel = ui("select", "glass-select active-model");
+  const assistantTitle = ui("h3", "assistant-title", "Answer assistant");
+  const lens = ui("div", "lens");
+  const sessionHeader = ui("div", "session-header");
+  const panelReset = ui("button", "reset", "Reset");
+  const panelStats = ui("dl", "stats");
+  const solvedCard = ui("div", "tile metric");
+  const latencyCard = ui("div", "tile metric");
+  const panelSolved = ui("dd", "", "—");
+  const panelLatency = ui("dd", "", "—");
+  const preferenceTitle = ui("h3", "", "Answer settings");
+  const preferenceFeedback = ui("p", "feedback");
+  const savePreferences = ui("button", "power", "Save preferences");
+  const setupView = ui("section", "setup-view");
+  const setupNote = ui("p", "help", "Loading AI setup…");
+  const setupFallback = ui("button", "", "Open setup below toolbar");
+  let setupFrame;
+  let setupTimer;
+  let setupVisit = 0;
+  const extensionOrigin = chrome.runtime.getURL("").slice(0, -1);
+  const switchLabels = [
+    ["autoClick", "Auto-submit · Unavailable"],
+    ["highlight", "Highlight answers"],
+    ["vision", "Include question images"],
+    ["stealth", "Hide status pill and highlights"]
+  ];
+  const switches = Object.fromEntries(switchLabels.map(([key, text]) => {
+    const field = ui("label", "switch-field", text);
+    const input = ui("input");
+    input.type = "checkbox";
+    input.setAttribute("role", "switch");
+    input.disabled = key === "autoClick";
+    field.append(input);
+    return [key, { field, input }];
+  }));
+  let settingPower = false;
+  let switchingModel = false;
+  let displayedSlots = "";
+  let savingPreferences = false;
+  let preferenceVisit = 0;
+  let statsTimer;
+  let statsPending = false;
+  let statsRevision = 0;
+  let priorFocus;
+
+  panel.hidden = true;
+  pill.setAttribute("role", "status");
+  panelTitle.id = "rightpick-title";
+  panel.setAttribute("aria-labelledby", panelTitle.id);
+  panelMark.setAttribute("aria-hidden", "true");
+  lens.setAttribute("aria-hidden", "true");
+  panelStatus.setAttribute("role", "status");
+  panelHelp.setAttribute("role", "status");
+  acceptDataNotice.type = "checkbox";
+  panelConsent.hidden = true;
+  panelConsent.append(acceptDataNotice, ui("span", "",
+    "While RightPick is running, send visible question text, choices, and any enabled question image to the selected AI provider."));
+  panelClose.type = panelSettings.type = panelPower.type = panelReset.type = "button";
+  panelClose.setAttribute("aria-label", "Close RightPick dashboard");
+  panelReset.setAttribute("aria-label", "Reset session stats");
+  settingsView.id = "rightpick-settings";
+  settingsView.hidden = true;
+  panelSettings.setAttribute("aria-controls", settingsView.id);
+  panelSettings.setAttribute("aria-expanded", "false");
+  panelModel.setAttribute("aria-label", "Active AI model");
+  preferenceFeedback.setAttribute("role", "status");
+  savePreferences.type = "submit";
+  setupFallback.type = "button";
+  setupFallback.hidden = setupView.hidden = true;
+  setupNote.setAttribute("role", "status");
+  setupView.append(setupNote, setupFallback);
+  preferenceFields.append(preferenceTitle, ...Object.values(switches).map(({ field }) => field));
+  preferences.append(preferenceFields, savePreferences, preferenceFeedback);
+  settingsView.append(setupView, preferences);
+  panelName.append(panelTitle, panelSubtitle);
+  panelBrand.append(panelMark, panelName);
+  panelActions.append(panelSettings, panelClose);
+  panelHeader.append(panelBrand, panelActions);
+  panelHeroHeader.append(panelPhase, panelModel);
+  panelHero.append(panelHeroHeader, assistantTitle, lens, panelConsent, panelPower);
+  panelConnection.append(panelSite, panelStatus, panelTiming);
+  sessionHeader.append(ui("h3", "", "Session"), panelReset);
+  solvedCard.append(ui("dt", "", "Questions solved"), panelSolved);
+  latencyCard.append(ui("dt", "", "Last latency"), panelLatency);
+  panelStats.append(solvedCard, latencyCard);
+  dashboard.append(panelHero, panelHelp, panelConnection, sessionHeader, panelStats);
+  panel.append(panelHeader, dashboard, settingsView);
+  shadow.append(panel, pill);
+  hud.style.cssText = "all:initial;position:fixed;inset:8px clamp(12px, calc(35vw - 220px), 224px) auto auto;z-index:2147483647;pointer-events:none;";
+  const glassStyles = new CSSStyleSheet();
+  glassStyles.replaceSync(`
+    *, *::before { box-sizing: border-box; }
+    [hidden], p:empty { display: none !important; }
+    .glass {
+      color: #151515;
+      font: 600 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      background: linear-gradient(153deg, #ffffff30, transparent 50%, #ffffff13), #ffffff79;
+      border: 1px solid #ffffff91;
+      border-top-color: #ffffffe6;
+      backdrop-filter: blur(12px) saturate(147%) brightness(1.14);
+      box-shadow: inset 0 1px 2px #fffffff0, inset 0 -2px 4px #ffffff64, 0 9px 28px #0003;
+      pointer-events: auto;
+      overflow-wrap: anywhere;
+    }
+    .status-pill { position: fixed; inset: auto 14px 14px auto; max-width: min(390px, calc(100vw - 28px));
+      padding: 8px 13px; border-radius: 999px; font-size: 12px; pointer-events: none; }
+    .panel { width: min(364px, calc(100vw - 24px)); max-height: calc(100dvh - 20px); overflow: auto;
+      scrollbar-width: thin; border-radius: 28px; padding: 15px; }
+    .header, .brand, .actions, .hero-header, .session-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .header { margin-bottom: 13px; }
+    .brand { min-width: 0; }
+    .mark { display: grid; place-items: center; width: 38px; height: 38px; flex: 0 0 38px;
+      border: 1px solid #fffd; border-radius: 12px; color: white; font-size: 22px; line-height: 1;
+      background: linear-gradient(145deg, #fff6, #fff1); text-shadow: 0 1px 4px #2228;
+      box-shadow: inset 0 1px 2px #fffd; }
+    h2, h3, p, dl, dd { margin: 0; }
+    h2 { font-size: 23px; letter-spacing: -.045em; line-height: 1; }
+    h3 { font-size: 13px; letter-spacing: -.015em; }
+    .subtitle { color: #373737; font-size: 10px; line-height: 1.2; margin-top: 4px; }
+    .actions { flex-shrink: 0; }
+    .actions button { font-size: 11px; }
+    .actions .close { padding: 0; min-width: 31px; min-height: 31px; font-size: 17px; line-height: 1; }
+    .tile { border: 1px solid #ffffff94; border-top-color: #ffffffe8; border-radius: 19px;
+      background: linear-gradient(150deg, #ffffff4a, #ffffff16 68%, #ffffff2b);
+      box-shadow: inset 0 1px 2px #ffffff70, 0 3px 9px #0000000e; }
+    .hero { overflow: hidden; position: relative; isolation: isolate; padding: 13px; border-radius: 22px; }
+    .phase { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px;
+      border: 1px solid #fff9; border-radius: 999px; background: #fff5; font-size: 11px; }
+    .phase::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #646464; }
+    .phase[data-running="true"]::before { background: #00854e; }
+    .assistant-title { position: relative; font-size: 29px; line-height: .98; letter-spacing: -.055em;
+      margin: 16px 0 17px; max-width: 6em; }
+    .lens { position: absolute; z-index: -1; right: 9px; top: 43px; width: 44%; height: 97px;
+      transform: rotate(-22deg); border-radius: 50%; border: 1px solid #fffe;
+      background: radial-gradient(ellipse, #ffffff08 49%, #ffffff91 76%, #ffffffea 100%);
+      box-shadow: inset 0 2px 13px #ffffffcc, inset 0 -3px 10px #ffffff65, 0 9px 18px #00000020; }
+    .lens::before { content: ""; position: absolute; inset: 13px 15px; border-radius: inherit;
+      box-shadow: inset 0 3px 10px #0000002d, 0 1px 2px #ffffffa0; }
+    .connection { margin-top: 10px; padding: 10px 12px; }
+    .site { display: inline-flex; align-items: center; gap: 6px; color: #03422a; font-size: 12px; }
+    .site::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #00854e; }
+    .status, .timing { margin-top: 2px; font-size: 11px; color: #303030; }
+    .help { margin-top: 8px; font-size: 11px; }
+    .session-header { margin: 10px 2px 6px; }
+    .session-header .reset { min-height: 27px; font-size: 11px; padding-block: 2px; }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-variant-numeric: tabular-nums; }
+    .metric { display: flex; flex-direction: column-reverse; gap: 2px; padding: 9px 11px; border-radius: 15px; }
+    .metric dt { color: #373737; font-size: 11px; }
+    .metric dd { font-size: 23px; line-height: 1.1; letter-spacing: -.045em; }
+    .settings-view, .preferences { display: grid; gap: 9px; }
+    .preference-fields { display: grid; gap: 8px; margin: 0; min-width: 0; padding: 12px; }
+    .glass-select { width: 100%; min-width: 0; min-height: 35px; padding: 4px 9px;
+      border: 1px solid #fffb; border-radius: 10px; color: #171717; background: #fff8;
+      font: inherit; cursor: pointer; }
+    .active-model { width: min(69%, 230px); min-height: 28px; font-size: 11px; }
+    .glass-select:focus-visible, input:focus-visible { outline: 2px solid #134997; outline-offset: 2px; }
+    @supports (appearance: base-select) {
+      .glass-select, .glass-select::picker(select) { appearance: base-select; }
+      .glass-select::picker(select) { margin-block: 4px; padding: 3px; border: 1px solid #fffe; border-radius: 11px;
+        background: #fffffff0; color: #171717; box-shadow: 0 5px 15px #0003; backdrop-filter: blur(16px); }
+      .glass-select option { padding: 6px 8px; border-radius: 7px; }
+      .glass-select option:checked, .glass-select option:hover { background: #1554a51b; }
+    }
+    .switch-field { display: flex; align-items: center; justify-content: space-between; gap: 9px; }
+    .switch-field { min-height: 27px; font-size: 12px; cursor: pointer; }
+    .switch-field + .switch-field { border-top: 1px solid #ffffff75; }
+    .switch-field input { appearance: none; position: relative; margin: 0; width: 31px; height: 17px;
+      flex: 0 0 31px; border: 1px solid #0005; border-radius: 999px; background: #2525253a; cursor: pointer; }
+    .switch-field input::before { content: ""; position: absolute; top: 1px; left: 1px; width: 13px; height: 13px;
+      border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0005; }
+    .switch-field input:checked { background: #1554a5; }
+    .switch-field input:checked::before { transform: translateX(14px); }
+    .switch-field:has(input:disabled) { opacity: .66; cursor: default; }
+    .feedback { margin-inline: 3px; font-size: 11px; }
+    .setup-view { display: grid; gap: 8px; }
+    .setup-view iframe { display: block; width: 100%; height: 376px; border: 0; border-radius: 17px; background: transparent; }
+    [data-level="success"] { color: #06432c; }
+    [data-level="error"] { color: #6e1724; }
+    button { background: linear-gradient(#ffffff90, #ffffff45); color: #191919; font: inherit;
+      border: 1px solid #ffffffa6; box-shadow: inset 0 1px #fff8; padding: 5px 11px;
+      border-radius: 999px; min-width: 33px; min-height: 33px; cursor: pointer; }
+    button:hover:not(:disabled) { filter: brightness(1.07); }
+    button:disabled { opacity: .68; cursor: default; }
+    button:focus-visible { outline: 2px solid #134997; outline-offset: 2px; }
+    .power { width: 100%; min-height: 41px; color: #fff; text-shadow: 0 1px #0003;
+      background: linear-gradient(#2c74d4, #1452a5); }
+    .power[data-running="true"] { background: linear-gradient(#ac3d48, #832632); }
+    .data-notice { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; padding: 8px 9px;
+      border: 1px solid #fffb; border-radius: 12px; background: #fff6; font-size: 11px; }
+    .data-notice input { flex: none; margin: 2px 0 0; accent-color: #1554a5; }
+    @media (prefers-reduced-transparency: reduce) {
+      .glass { background: #f3f3f3; backdrop-filter: none; }
+    }
+    @media (forced-colors: active) {
+      .switch-field input { appearance: auto; }
+      .switch-field input::before { display: none; }
+    }
+    @media (max-width: 380px) {
+      .mark { display: none; }
+      .assistant-title { font-size: 25px; }
+    }
+  `);
+  shadow.adoptedStyleSheets = [glassStyles];
+
+  function fillPreferences(source) {
+    if (!source) return;
+    for (const [key, { input }] of Object.entries(switches)) input.checked = source[key];
+  }
+
+  function showPreferences(open, { focus = true } = {}) {
+    hideSetup();
+    preferenceVisit += 1;
+    settingsView.hidden = !open;
+    dashboard.hidden = open;
+    panelSettings.textContent = open ? "Back" : "Settings";
+    panelSettings.setAttribute("aria-expanded", String(open));
+    preferenceFeedback.textContent = "";
+    if (open) {
+      fillPreferences(settings);
+      void openSetup();
+    }
+    preferenceFields.disabled = savePreferences.disabled = !settings || savingPreferences;
+    panel.scrollTop = 0;
+    if (focus) panelSettings.focus({ preventScroll: true });
+  }
+
+  function hideSetup() {
+    setupVisit += 1;
+    clearTimeout(setupTimer);
+    setupView.hidden = true;
+    setupFrame?.remove();
+    setupFrame = undefined;
+  }
+
+  function showSetupFallback(message) {
+    setupNote.textContent = message;
+    setupNote.hidden = false;
+    setupFallback.hidden = false;
+  }
+
+  async function openSetup() {
+    const visit = ++setupVisit;
+    setupNote.textContent = "Loading AI setup…";
+    setupNote.hidden = false;
+    setupFallback.hidden = true;
+    setupView.hidden = false;
+    panel.scrollTop = 0;
+    try {
+      const { token } = await send("CREATE_INLINE_SETUP");
+      if (visit !== setupVisit) return;
+      setupFrame = ui("iframe");
+      setupFrame.title = "RightPick AI setup";
+      setupFrame.referrerPolicy = "no-referrer";
+      setupFrame.src = chrome.runtime.getURL("popup.html") + "#" + token;
+      setupView.append(setupFrame);
+      setupTimer = setTimeout(() => {
+        setupFrame?.remove();
+        setupFrame = undefined;
+        showSetupFallback("This page blocked embedded setup. Open the toolbar setup without leaving this tab.");
+      }, 2800);
+    } catch (error) {
+      if (visit === setupVisit) showSetupFallback(error.message);
+    }
+  }
+
+  window.addEventListener("message", event => {
+    if (!setupFrame || event.origin !== extensionOrigin || event.source !== setupFrame.contentWindow) return;
+    if (event.data?.rightpick === "setup-ready") {
+      clearTimeout(setupTimer);
+      setupNote.hidden = true;
+    } else if (event.data?.rightpick === "setup-permission") {
+      void send("OPEN_NATIVE_SETUP").catch(error => showSetupFallback(error.message));
+    } else if (event.data?.rightpick === "setup-back") {
+      showPreferences(false);
+    } else if (event.data?.rightpick === "setup-height" && Number.isInteger(event.data.height)) {
+      setupFrame.style.height = Math.max(310, Math.min(720, event.data.height)) + "px";
+    }
+  });
+
+  function closePanel(restoreFocus = true) {
+    panel.hidden = true;
+    showPreferences(false, { focus: false });
+    clearInterval(statsTimer);
+    renderHud();
+    if (restoreFocus && priorFocus?.isConnected) priorFocus.focus({ preventScroll: true });
+  }
+
+  function renderPanelStats({ solved, latency }) {
+    panelSolved.textContent = String(solved);
+    panelLatency.textContent = latency === null ? "—" : latency + " ms";
+  }
+
+  async function updatePanelStats() {
+    if (panel.hidden || !settingsView.hidden || document.hidden || statsPending || panelReset.disabled) return;
+    const revision = statsRevision;
+    statsPending = true;
+    try {
+      const stats = await send("GET_PANEL_STATS");
+      if (revision === statsRevision) renderPanelStats(stats);
+    } catch {
+      // The status and controls still work while session stats are unavailable.
+    } finally {
+      statsPending = false;
+    }
+  }
+
+  panelClose.addEventListener("click", () => closePanel());
+  window.addEventListener("pointerdown", event => {
+    if (event.isTrusted && !panel.hidden && !event.composedPath().includes(hud)) closePanel(false);
+  }, { capture: true, passive: true });
+  panelSettings.addEventListener("click", event => {
+    if (!event.isTrusted) return;
+    showPreferences(settingsView.hidden);
+  });
+  panelModel.addEventListener("change", async event => {
+    if (!event.isTrusted || switchingModel || !settings) return;
+    if (panelModel.value === "manage") {
+      renderModelSwitch();
+      showPreferences(true);
+      return;
+    }
+    const slot = settings.savedModels.find(model => modelValue(model) === panelModel.value);
+    if (!slot) return;
+    switchingModel = panelModel.disabled = true;
+    panelHelp.textContent = "";
+    try {
+      const response = await send("SWITCH_SAVED_MODEL", { slot });
+      if (modelValue(response.settings) !== modelValue(settings)) applySettings(response.settings, true);
+    } catch (error) {
+      panelHelp.textContent = error.message;
+    } finally {
+      switchingModel = false;
+      renderHud();
+    }
+  });
+  setupFallback.addEventListener("click", event => {
+    if (!event.isTrusted) return;
+    void send("OPEN_NATIVE_SETUP").catch(error => showSetupFallback(error.message));
+  });
+  preferences.addEventListener("input", () => {
+    preferenceFeedback.textContent = "";
+  });
+  preferences.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!event.isTrusted || !settings || savingPreferences) return;
+    const visit = preferenceVisit;
+    const draft = Object.fromEntries(Object.entries(switches).map(([key, { input }]) => [key, input.checked]));
+    savingPreferences = preferenceFields.disabled = savePreferences.disabled = true;
+    try {
+      const { settings: saved } = await send("SAVE_PANEL_PREFERENCES", { preferences: draft });
+      if (visit === preferenceVisit) {
+        fillPreferences(saved);
+        preferenceFeedback.dataset.level = "success";
+        preferenceFeedback.textContent = "Preferences saved.";
+      }
+    } catch (error) {
+      if (visit === preferenceVisit) {
+        preferenceFeedback.dataset.level = "error";
+        preferenceFeedback.textContent = error.message;
+      }
+    } finally {
+      savingPreferences = preferenceFields.disabled = savePreferences.disabled = false;
+    }
+  });
+  panel.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (settingsView.hidden) closePanel();
+    else showPreferences(false);
+  });
+  panelReset.addEventListener("click", async event => {
+    if (!event.isTrusted || panelReset.disabled) return;
+    statsRevision += 1;
+    panelReset.disabled = true;
+    try {
+      renderPanelStats(await send("RESET_PANEL_STATS"));
+    } catch (error) {
+      panelHelp.textContent = error.message;
+    } finally {
+      panelReset.disabled = false;
+    }
+  });
+  acceptDataNotice.addEventListener("change", renderHud);
+  panelPower.addEventListener("click", async event => {
+    if (!event.isTrusted || panelPower.disabled) return;
+    settingPower = true;
+    panelPower.disabled = true;
+    panelHelp.textContent = "";
+    try {
+      const response = await send("SET_PANEL_RUNNING", {
+        enabled: !settings.enabled,
+        acceptsDataNotice: acceptDataNotice.checked
+      });
+      if (settings.enabled !== response.settings.enabled) applySettings(response.settings);
+    } catch (error) {
+      panelHelp.textContent = error.message;
+    } finally {
+      settingPower = false;
+      renderHud();
+    }
+  });
+
+  function modelValue({ provider, model }) {
+    return provider + "|" + model;
+  }
+
+  function renderModelSwitch() {
+    const slots = settings?.savedModels || [];
+    const signature = slots.map(modelValue).join(" ");
+    if (displayedSlots !== signature) {
+      displayedSlots = signature;
+      panelModel.replaceChildren(...slots.map(slot => new Option(
+        slot.model + " · " + slot.provider, modelValue(slot)
+      )), new Option("Manage saved models…", "manage"));
+    }
+    if (settings) panelModel.value = modelValue(settings);
+    panelModel.disabled = !slots.length || switchingModel;
+  }
+
+  function renderHud() {
+    if (document.documentElement.dataset.rightpickStatusOwner !== owner) return;
+    pill.hidden = !settings || !panel.hidden || settings.stealth;
+    if (panel.hidden && pill.hidden) {
+      hud.remove();
+      return;
+    }
+    if (!hud.isConnected) document.body.append(hud);
+    const message = "RightPick: " + status;
+    if (pill.textContent !== message) pill.textContent = message;
+    if (pill.dataset.level !== statusLevel) pill.dataset.level = statusLevel;
+    if (panel.hidden) return;
+    const phase = settings ? (settings.enabled ? "Running" : "Stopped") : "Loading";
+    if (panelPhase.textContent !== phase) panelPhase.textContent = phase;
+    panelPhase.dataset.running = String(Boolean(settings?.enabled));
+    renderModelSwitch();
+    if (panelStatus.textContent !== status) panelStatus.textContent = status;
+    if (panelStatus.dataset.level !== statusLevel) panelStatus.dataset.level = statusLevel;
+    if (panelTiming.textContent !== lastTiming) panelTiming.textContent = lastTiming;
+    const label = settings?.enabled ? "Stop" : "Start";
+    if (panelPower.textContent !== label) panelPower.textContent = label;
+    panelPower.dataset.running = String(Boolean(settings?.enabled));
+    panelConsent.hidden = !settings?.hasKey || !settings.needsConsent;
+    panelPower.disabled = !settings?.hasKey || settingPower ||
+      (settings.needsConsent && !acceptDataNotice.checked);
+  }
+
+  function setStatus(message, level = "normal") {
+    status = message;
+    statusLevel = level;
+    renderHud();
+  }
+
+  function send(type, data = {}) {
+    return new Promise((resolve, reject) => {
+      if (!chrome.runtime?.id) {
+        reject(new Error("Extension reloaded. Refresh the Kahoot tab."));
+        return;
+      }
+      chrome.runtime.sendMessage({ type, ...data }, response => {
+        const error = chrome.runtime.lastError;
+        if (error) reject(new Error(error.message));
+        else if (!response?.ok) reject(new Error(response?.error || "Extension service worker did not respond."));
+        else resolve(response);
+      });
+    });
+  }
+
+  function visible(element) {
+    if (!element?.isConnected || !element.getClientRects().length ||
+        element.closest("[hidden], [aria-hidden=true], [inert]")) return false;
+    const style = getComputedStyle(element);
+    return style.visibility !== "hidden" && style.visibility !== "collapse";
+  }
+
+  function findVisible(scope, query) {
+    return [...scope.querySelectorAll(query)].find(visible);
+  }
+
+  function textOf(element) {
+    return (element?.innerText || element?.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+  }
+
+  function accessibleLabel(element) {
+    const ids = element.getAttribute("aria-labelledby")?.trim().split(/\s+/) || [];
+    const labelledBy = ids.map(id => document.getElementById(id)?.textContent || "").join(" ").trim();
+    return (labelledBy || element.getAttribute("aria-label") || textOf(element)).replace(/\s+/g, " ").trim();
+  }
+
+  function displayedChoice(option) {
+    const caption = /^[A-F][.)]\s+\S/i;
+    const visibleText = textOf(option.button);
+    if (caption.test(visibleText)) return visibleText;
+    const label = accessibleLabel(option.button);
+    return caption.test(label) ? label : option.text;
+  }
+
+  function buttonFrom(marker) {
+    return marker?.closest(buttonSelector) || marker?.querySelector(buttonSelector) || marker;
+  }
+
+  function readOptions() {
+    const options = [0, 1, 2, 3].flatMap(index => {
+      for (const marker of document.querySelectorAll(selector("answer-" + index))) {
+        const button = buttonFrom(marker);
+        if (!visible(button)) continue;
+        const label = accessibleLabel(button).replace(/^[A-D][.)](?:\s+|$)/i, "");
+        const text = label || textOf(marker).replace(/^[A-D][.)](?:\s+|$)/i, "") ||
+          findVisible(marker, "img[alt]")?.alt.trim() || "";
+        return [{ index, text, button }];
+      }
+      return [];
+    });
+    if (options.length >= 2 && options.every(option => option.text)) return options;
+
+    const main = findVisible(document, "main,[role=main]");
+    if (!main || location.pathname !== "/gameblock") return options;
+    const labeled = new Map();
+    for (const button of main.querySelectorAll(buttonSelector)) {
+      if (!visible(button)) continue;
+      const match = /^([A-D])[.)]\s+(\S.*)$/i.exec(accessibleLabel(button));
+      if (!match) continue;
+      const index = match[1].toUpperCase().charCodeAt(0) - 65;
+      if (labeled.has(index)) return options;
+      labeled.set(index, { index, text: match[2], button });
+    }
+    if (labeled.size < Math.max(2, options.length) || !labeled.has(0) || !labeled.has(1)) return options;
+    return Array.from(labeled.values()).sort((left, right) => left.index - right.index);
+  }
+
+  function isQuestionHeading(heading) {
+    return visible(heading) && Boolean(textOf(heading)) &&
+      !heading.closest(answerSelector + ",header,nav") &&
+      !/^(?:question\s+\d+\s+of\s+\d+|quiz(?:,\s*\d+\s+of\s+\d+)?|true or false|type answer)$/i.test(textOf(heading));
+  }
+
+  function findHeading(controls = []) {
+    if (!controls.length) {
+      const intro = document.querySelector(introSelector);
+      if (intro?.textContent.trim()) return intro;
+    }
+    const specified = findVisible(document, questionSelector);
+    if (specified) return specified;
+
+    if (!controls.length && location.pathname === "/gameblock") {
+      const main = findVisible(document, "main,[role=main]");
+      return main && [...main.querySelectorAll(headingSelector)].findLast(isQuestionHeading);
+    }
+    for (let scope = controls[0]?.parentElement; scope; scope = scope.parentElement) {
+      if (!controls.every(control => scope.contains(control))) continue;
+      const fallback = [...scope.querySelectorAll(headingSelector)].findLast(heading =>
+        isQuestionHeading(heading) &&
+        Boolean(heading.compareDocumentPosition(controls[0]) & Node.DOCUMENT_POSITION_FOLLOWING)
+      );
+      if (fallback) return fallback;
+    }
+    return null;
+  }
+
+  function cdnImage(image) {
+    if (!image || !visible(image) || image.closest(answerSelector)) return undefined;
+    try {
+      const url = new URL(image.currentSrc || image.src);
+      return url.origin === "https://images-cdn.kahoot.it" ? url.href : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function findImage(heading, controls) {
+    if (!settings.vision) return undefined;
+    const obvious = [...document.querySelectorAll(
+      "img[data-functional-selector*=question-image], [data-functional-selector*=question-image] img," +
+      "img[data-functional-selector*=block-image], [data-functional-selector*=block-image] img"
+    )].map(cdnImage).find(Boolean);
+    if (obvious) return obvious;
+
+    const anchor = heading || controls[0]?.parentElement;
+    for (let area = anchor; area && area !== document.body; area = area.parentElement) {
+      const urls = [...new Set([...area.querySelectorAll("img")].map(cdnImage).filter(Boolean))];
+      if (urls.length === 1) return urls[0];
+      if (urls.length > 1 || (heading && controls.length && controls.every(control => area.contains(control)))) break;
+    }
+    return undefined;
+  }
+
+  function readPrompt(controls = []) {
+    if (location.pathname.startsWith("/answer/")) return null;
+    const heading = findHeading(controls);
+    const tabQuestion = /^(\d+\.\s+\S.+?)\s+-\s+Kahoot!?$/i.exec(document.title)?.[1];
+    const introText = heading?.matches(introSelector) ? heading.textContent.replace(/\s+/g, " ").trim() : "";
+    const question = textOf(heading) || introText || tabQuestion || "";
+    const imageUrl = question || controls.length ? findImage(heading, controls) : undefined;
+    if (!question && !imageUrl) return null;
+    const key = question.replace(/^\d+\.\s+/, "").normalize("NFKC").toLowerCase();
+    const imageKey = imageUrl ? new URL(imageUrl).pathname : "";
+    return { heading, question, key, imageUrl, imageKey };
+  }
+
+  function readRound() {
+    waitingFor = undefined;
+    const textMarker = findVisible(document, textSelector);
+    const input = textMarker?.matches("input,textarea") ? textMarker :
+      textMarker && findVisible(textMarker, "input,textarea");
+    const options = input ? [] : readOptions();
+    if (!input && (options.length < 2 || options.some(option => !option.text))) {
+      if (options.length >= 2) waitingFor = "Answer text is hidden. The host can show questions and answers on player devices.";
+      else if (location.pathname === "/gameblock") waitingFor = "Waiting for answer buttons…";
+      return null;
+    }
+
+    const multi = input ? undefined : findVisible(document, multiSelector);
+    const kind = input ? "text" : multi ? "multi" : "choice";
+    const controls = input ? [input] : options.map(option => option.button);
+    const prompt = readPrompt(controls);
+    if (!prompt) {
+      waitingFor = "Waiting for the question to appear on this device.";
+      return null;
+    }
+
+    const choices = options.map(({ index, text }) => ({ index, text }));
+    const roundRoot = prompt.heading?.closest("[data-question-id],[data-block-id]") ||
+      controls[0].closest("[data-question-id],[data-block-id]");
+    const roundId = roundRoot?.dataset.questionId || roundRoot?.dataset.blockId || "";
+    const signature = JSON.stringify([location.pathname, roundId, kind, prompt.question, choices, prompt.imageKey]);
+    return { signature, kind, prompt, choices, options, input };
+  }
+
+  function clearOutlines(keep = []) {
+    for (const [element, previous] of outlines) {
+      if (keep.includes(element)) continue;
+      if (element.style.getPropertyPriority("outline") === "important" &&
+          element.style.outlineColor === "rgb(0, 255, 0)" &&
+          element.style.outlineWidth === "5px" && element.style.outlineStyle === "solid") {
+        element.style.removeProperty("outline");
+        for (const [property, value, priority] of previous) element.style.setProperty(property, value, priority);
+      }
+      outlines.delete(element);
+    }
+  }
+
+  function paintAnswer(snapshot, answer) {
+    const targets = settings.highlight && !settings.stealth && answer ?
+      snapshot.input ? [snapshot.input] :
+        snapshot.options.filter(option => answer.indices?.includes(option.index)).map(option => option.button) : [];
+    clearOutlines(targets);
+    for (const element of targets) {
+      if (outlines.has(element)) continue;
+      const previous = ["outline-width", "outline-style", "outline-color"].map(property =>
+        [property, element.style.getPropertyValue(property), element.style.getPropertyPriority(property)]
+      ).filter(([, value]) => value);
+      element.style.setProperty("outline", outline, "important");
+      outlines.set(element, previous);
+    }
+  }
+
+  function verifyRound(round) {
+    if (!settings.enabled || current !== round) return null;
+    const snapshot = readRound();
+    return snapshot?.signature === round.signature ? snapshot : null;
+  }
+
+  function answerKey(text) {
+    return text.normalize("NFKC").toLowerCase().replace(/^\s*the\s+/, "")
+      .replace(/[’‘]/g, "'").replace(/[.!?]\s*$/, "").replace(/\s+/g, " ").trim();
+  }
+
+  function variantScore(expected, option) {
+    if (expected === option) return 1;
+    const onlyWords = /^[\p{L}\p{M}]+(?: [\p{L}\p{M}]+)*$/u;
+    const sensitive = /\b(?:not|no|never|without|true|false|[ivxlcdm]{1,6})\b/i;
+    const length = Math.max(expected.length, option.length);
+    const maxEdits = length >= 14 ? 2 : 1;
+    if (Math.min(expected.length, option.length) < 6 ||
+        !onlyWords.test(expected) || !onlyWords.test(option) ||
+        sensitive.test(expected) || sensitive.test(option) ||
+        Math.abs(expected.length - option.length) > maxEdits) return 0;
+
+    let previous = Array.from({ length: option.length + 1 }, (_, index) => index);
+    for (let i = 1; i <= expected.length; i++) {
+      const row = [i];
+      for (let j = 1; j <= option.length; j++) {
+        const substitution = expected[i - 1] === option[j - 1] ? 0 : 1;
+        row[j] = Math.min(row[j - 1] + 1, previous[j] + 1, previous[j - 1] + substitution);
+      }
+      if (Math.min(...row) > maxEdits) return 0;
+      previous = row;
+    }
+    const edits = previous[option.length];
+    return edits <= maxEdits ? 1 - edits / length : 0;
+  }
+
+  function matchPreparedChoice(alternatives, choices, exactOnly) {
+    const labels = alternatives.map(answerKey).filter(Boolean);
+    const scored = choices.map(choice => {
+      const option = answerKey(choice.text);
+      const score = exactOnly ? Number(labels.includes(option)) :
+        Math.max(0, ...labels.map(label => variantScore(label, option)));
+      return { index: choice.index, score };
+    }).sort((left, right) => right.score - left.score);
+    const [best, runnerUp] = scored;
+    if (!best?.score || best.score === runnerUp?.score) return null;
+    if (best.score !== 1 && runnerUp?.score && best.score - runnerUp.score < 0.1) return null;
+    return best.index;
+  }
+
+  function samePrompt(earlier, later) {
+    return earlier?.key === later.key && earlier.imageKey === later.imageKey;
+  }
+
+  function startPrediction(prompt) {
+    const stage = { prompt, startedAt: performance.now() };
+    prediction = stage;
+    stage.result = send("SOLVE_QUESTION", {
+      kind: "preview", question: prompt.question, options: [], imageUrl: prompt.imageUrl
+    }).then(result => {
+      stage.ready = result;
+      stage.readyAt = performance.now();
+      scheduleScan();
+      return result;
+    }, error => {
+      stage.ready = { error: error.message };
+      scheduleScan();
+      return stage.ready;
+    });
+  }
+
+  function showPreview(prompt) {
+    if (!samePrompt(prediction?.prompt, prompt)) startPrediction(prompt);
+    const result = prediction.ready;
+    if (result?.error) return setStatus(result.error, "error");
+    if (result?.answer) return setStatus("Answer prepared · waiting for choices", "success");
+    setStatus(result ? "Waiting for choices to solve…" : "Analyzing question early…");
+  }
+
+  function answerFromPrediction(snapshot, result, exactOnly = false) {
+    const predicted = result?.answer?.text;
+    if (!predicted || snapshot.kind === "multi") return null;
+    if (snapshot.kind === "text") {
+      const limit = snapshot.input.maxLength;
+      return limit >= 0 && predicted.length > limit ? null : { ...result, early: true };
+    }
+    const index = matchPreparedChoice(result.answer.alternatives || [predicted], snapshot.choices, exactOnly);
+    if (index === null) return null;
+    return { ...result, answer: { indices: [index] }, early: true };
+  }
+
+  async function resolveAnswer(snapshot, stage) {
+    const prepared = answerFromPrediction(snapshot, stage?.ready);
+    if (prepared) return prepared;
+
+    const withChoices = send("SOLVE_QUESTION", {
+      kind: snapshot.kind, question: snapshot.prompt.question, options: snapshot.choices,
+      imageUrl: snapshot.prompt.imageUrl
+    });
+    if (!stage || stage.ready || snapshot.kind === "multi") return withChoices;
+
+    const pendingPreview = stage.result.then(result => {
+      const match = answerFromPrediction(snapshot, result, true);
+      if (!match) throw new Error("Preview needs the answer choices.");
+      return match;
+    });
+    try {
+      return await Promise.any([withChoices, pendingPreview]);
+    } catch (error) {
+      throw error.errors[0];
+    }
+  }
+
+  async function solve(round, snapshot, force) {
+    round.pending = true;
+    setStatus("Solving…");
+    try {
+      const stage = !force && samePrompt(prediction?.prompt, snapshot.prompt) ? prediction : null;
+      const result = await resolveAnswer(snapshot, stage);
+      const live = verifyRound(round);
+      if (!live) return;
+      const lead = stage ? Math.max(0, Math.round(round.choicesAt - stage.startedAt)) : 0;
+      const afterChoices = Math.round(performance.now() - round.choicesAt);
+      const readyEarly = stage?.readyAt <= round.choicesAt;
+      lastTiming = result.early ?
+        (readyEarly ? "Ready " + Math.round(round.choicesAt - stage.readyAt) : "Started " + lead) +
+          " ms before choices · matched " + afterChoices + " ms after" :
+        stage ? "Started " + lead + " ms before choices · needed the choices · " + afterChoices + " ms after" :
+          "Solved with the choices · " + afterChoices + " ms after they appeared";
+      round.answer = result.answer;
+      const label = result.answer.indices?.map(index => displayedChoice(
+        live.options.find(option => option.index === index)
+      )).join(", ");
+      paintAnswer(live, round.answer);
+      if (!round.counted) {
+        round.counted = true;
+        void send("RECORD_SOLVED_ANSWER", { epoch: result.epoch, latency: result.latency }).catch(() => {});
+      }
+      setStatus(label ? "Suggested answer: " + label : "Suggested answer: " + result.answer.text, "success");
+    } catch (error) {
+      if (verifyRound(round)) setStatus(error.message, "error");
+    } finally {
+      round.pending = false;
+    }
+  }
+
+  function scan(force = false) {
+    if (!settings?.enabled || !settings.hasKey) return;
+
+    const snapshot = readRound();
+    if (!snapshot) {
+      missingSince ??= performance.now();
+      if (location.pathname === "/answer/sent" && current &&
+          !current.submitted && current.answer) {
+        current.submitted = true;
+        setStatus("Kahoot confirmed the answer", "success");
+      }
+      const preview = readPrompt();
+      const sameQuestion = current && preview && samePrompt(current.prompt, preview);
+      if (performance.now() - missingSince >= 250 && current && !sameQuestion) {
+        current = undefined;
+        clearOutlines();
+        if (status !== "Kahoot confirmed the answer") setStatus("Ready");
+      }
+      if (!preview && performance.now() - missingSince >= 250) prediction = undefined;
+      if (preview?.question && !sameQuestion &&
+          !waitingFor?.startsWith("Answer text is hidden")) showPreview(preview);
+      else if (waitingFor && status !== waitingFor) setStatus(waitingFor);
+      else if (force && !waitingFor) setStatus("No supported question is visible.");
+      else if (!waitingFor && /^(Waiting for|Analyzing question early|Answer prepared|Answer text is hidden)/.test(status)) setStatus("Ready");
+      return;
+    }
+
+    missingSince = null;
+    if (snapshot.signature !== current?.signature) {
+      clearOutlines();
+      current = { signature: snapshot.signature, prompt: snapshot.prompt, choicesAt: performance.now(),
+        pending: false, submitted: false, answer: null };
+    } else if (current.pending || !force) {
+      if (current.answer) paintAnswer(snapshot, current.answer);
+      return;
+    }
+    void solve(current, snapshot, force);
+  }
+
+  function scheduleScan() {
+    if (scanScheduled || !settings?.enabled) return;
+    scanScheduled = true;
+    queueMicrotask(() => {
+      scanScheduled = false;
+      scan();
+    });
+  }
+
+  function applySettings(next, connectionChanged = false) {
+    const previous = settings;
+    settings = next;
+    if (!previous && !settingsView.hidden) {
+      fillPreferences(settings);
+      preferenceFields.disabled = savePreferences.disabled = false;
+    }
+    if (!next.enabled || !next.hasKey || connectionChanged) {
+      if (!current?.submitted) current = undefined;
+      else current.answer = null;
+      prediction = undefined;
+      clearOutlines();
+    }
+    if (next.stealth || !next.highlight) clearOutlines();
+    if (!next.hasKey) setStatus(keyMissing);
+    else if (!next.enabled) setStatus("Stopped");
+    else if (!previous?.hasKey || !previous.enabled || connectionChanged) setStatus("Ready");
+    else renderHud();
+    scheduleScan();
+  }
+
+  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (sender.id !== chrome.runtime.id) return;
+    if (message?.type === "RIGHTPICK_DASHBOARD" && message.release === release &&
+        document.documentElement.dataset.rightpickStatusOwner === owner) {
+      if (panel.hidden) {
+        priorFocus = document.activeElement;
+        panel.hidden = false;
+        panelHelp.textContent = "";
+        renderHud();
+        panelClose.focus({ preventScroll: true });
+        void updatePanelStats();
+        statsTimer = setInterval(updatePanelStats, 1800);
+      } else {
+        closePanel();
+      }
+      respond({ handled: true });
+      return;
+    }
+    if (message?.type === "RIGHTPICK_STATUS" && message.release === release &&
+        document.documentElement.dataset.rightpickStatusOwner === owner) {
+      respond({ status: status === "Ready" ? "Ready · waiting for the next question" : status,
+        level: statusLevel, timing: lastTiming });
+      return;
+    }
+    if (message?.type !== "SETTINGS_CHANGED") return;
+    initializedByBroadcast = true;
+    applySettings(message.settings, message.connectionChanged);
+  });
+  send("GET_SETTINGS").then(
+    response => { if (!initializedByBroadcast) applySettings(response.settings); },
+    error => { if (!settings) setStatus(error.message, "error"); }
+  );
+
+  function hideLegacyHud() {
+    for (const node of document.body.querySelectorAll(":scope > div[style*='2147483647']")) {
+      if (node === hud) continue;
+      const root = chrome.dom?.openOrClosedShadowRoot(node);
+      const badge = root?.firstElementChild;
+      const legacyBadge = badge?.matches("span[role=status]") && /^(RightPick|Roundlight): /.test(badge.textContent);
+      const rightPickPanel = root?.querySelector('section[aria-labelledby="rightpick-title"] #rightpick-title');
+      if (legacyBadge || rightPickPanel?.textContent === "RightPick") {
+        node.style.setProperty("display", "none", "important");
+      }
+    }
+  }
+
+  hideLegacyHud();
+  const observer = new MutationObserver(records => {
+    if (records.some(record => record.target === document.body && record.addedNodes.length)) hideLegacyHud();
+    scheduleScan();
+  });
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: [attribute, "hidden", "aria-hidden", "aria-label", "aria-labelledby",
+      "disabled", "aria-disabled", "src", "srcset"]
+  });
+  observer.observe(document.head, { subtree: true, childList: true, characterData: true });
+  const poll = setInterval(() => {
+    if (!chrome.runtime?.id || document.documentElement.dataset.rightpickStatusOwner !== owner) {
+      observer.disconnect();
+      clearInterval(poll);
+      clearInterval(statsTimer);
+      clearOutlines();
+      hud.remove();
+    } else {
+      scan();
+    }
+  }, 250);
+
+  window.addEventListener("keydown", event => {
+    if (!event.isTrusted || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.repeat || !["KeyK", "KeyS"].includes(event.code)) return;
+    event.preventDefault();
+    if (event.code === "KeyK") {
+      if (settings && !settings.hasKey) setStatus(keyMissing);
+      else if (settings && !settings.enabled) setStatus("Stopped · use Start in the RightPick dashboard");
+      else scan(true);
+      return;
+    }
+    if (toggling) return;
+    toggling = true;
+    send("TOGGLE_SETTING", { key: "stealth" }).then(
+      response => {
+        applySettings(response.settings);
+        if (!current && settings.enabled && settings.hasKey) {
+          setStatus("Ready");
+        }
+      },
+      error => setStatus(error.message, "error")
+    ).finally(() => { toggling = false; });
+  }, true);
+})();

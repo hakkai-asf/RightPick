@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+const source = file => readFileSync(new URL("../" + file, import.meta.url), "utf8");
+const origin = "chrome-extension://rightpick-fixture";
+const popup = { id: "fixture", url: origin + "/popup.html" };
+const player = { id: "fixture", url: "https://kahoot.it/gameblock", tab: { id: 9, url: "https://kahoot.it/gameblock" }, frameId: 0 };
+const dummyKey = "fixture-value-not-a-real-key";
+const question = {
+  type: "SOLVE_QUESTION",
+  kind: "choice",
+  question: "Which planet is red?",
+  options: [{ index: 0, text: "Mars" }, { index: 1, text: "Earth" }]
+};
+
+function boot({ settings, allowHosts = true, response } = {}) {
+  const calls = [];
+  const trust = [];
+  const storage = initial => {
+    const data = structuredClone(initial);
+    return {
+      async setAccessLevel(options) { trust.push(options.accessLevel); },
+      async get(keys) {
+        if (typeof keys === "string") return { [keys]: structuredClone(data[keys]) };
+        return Object.fromEntries(Object.entries(keys).map(([key, value]) =>
+          [key, structuredClone(data[key] ?? value)]));
+      },
+      async set(values) { Object.assign(data, structuredClone(values)); },
+      async remove(key) { delete data[key]; }
+    };
+  };
+  const local = storage({ settings });
+  const session = storage({});
+  const event = { addListener() {} };
+  let handler;
+  const chrome = {
+    runtime: {
+      id: "fixture",
+      getManifest: () => ({ version: "2.10.0" }),
+      getURL: path => origin + "/" + path,
+      onInstalled: event, onStartup: event,
+      onMessage: { addListener(callback) { handler = callback; } }
+    },
+    tabs: { onUpdated: event, onRemoved: event, query: async () => [] },
+    action: { onClicked: event },
+    storage: { local, session },
+    permissions: { contains: async () => allowHosts }
+  };
+  const context = vm.createContext({
+    URL, AbortController, TextDecoder, clearTimeout, setTimeout, crypto, performance, btoa, chrome,
+    importScripts(file) { vm.runInContext(source(file), context, { filename: file }); },
+    async fetch(url, options) {
+      calls.push({ url: String(url), options });
+      return response?.() ?? Response.json({
+        candidates: [{ finishReason: "STOP", content: { parts: [{ text: "0" }] } }]
+      });
+    }
+  });
+  vm.runInContext(source("background.js"), context, { filename: "background.js" });
+  const send = (message, sender = popup) => new Promise(resolve => {
+    if (!handler(message, sender, result => resolve(structuredClone(result)))) resolve(undefined);
+  });
+  return { send, calls, trust, local };
+}
+
+test("upgrades stay stopped until the user accepts the data notice", async () => {
+  const { send, calls } = boot({ settings: { apiKey: dummyKey, enabled: true, model: "gemini-2.5-flash" } });
+  const before = await send({ type: "GET_POPUP" });
+  assert.equal(before.settings.enabled, false);
+  assert.equal(before.settings.needsConsent, true);
+  assert.equal(before.settings.model, "gemini-2.5-flash");
+  assert.equal((await send({ type: "START_SOLVER" })).ok, false);
+  assert.equal((await send(question, player)).ok, false);
+  assert.equal(calls.length, 0);
+  assert.equal((await send({ type: "START_SOLVER", acceptsDataNotice: true })).settings.enabled, true);
+  assert.deepEqual((await send(question, player)).answer.indices, [0]);
+  assert.match(calls[0].url, /gemini-3\.5-flash-lite:generateContent$/);
+  assert.equal(calls[0].options.cache, "no-store");
+});
+
+test("setup messages never send a saved key back and removing it stops solving", async () => {
+  const { send, trust, local } = boot();
+  const saved = await send({ type: "SAVE_PROVIDER_KEY", provider: "gemini", apiKey: dummyKey });
+  assert.equal(saved.settings.profiles.gemini.hasKey, true);
+  assert.equal(JSON.stringify(saved).includes(dummyKey), false);
+  assert.equal(JSON.stringify(await send({ type: "GET_POPUP" })).includes(dummyKey), false);
+  assert.equal((await local.get("settings")).settings.profiles.gemini.apiKey, dummyKey);
+  assert.deepEqual(trust, ["TRUSTED_CONTEXTS"]);
+  assert.equal((await send({ type: "START_SOLVER", acceptsDataNotice: true })).ok, true);
+  const removed = await send({ type: "REMOVE_PROVIDER_KEY", provider: "gemini" });
+  assert.equal(removed.settings.enabled, false);
+  assert.equal(removed.settings.profiles.gemini.hasKey, false);
+  assert.equal((await send({ type: "START_SOLVER" })).ok, false);
+});
+
+test("inline setup tokens are scoped to the authorized document", async () => {
+  const { send } = boot();
+  const { token } = await send({ type: "CREATE_INLINE_SETUP" }, player);
+  const frame = { id: "fixture", tab: player.tab, url: origin + "/popup.html#" + token, frameId: 2, documentId: "setup-one" };
+  const save = { type: "SAVE_INLINE_KEY", token, provider: "gemini", apiKey: dummyKey };
+  assert.equal((await send(save, frame)).ok, false);
+  assert.equal((await send({ type: "GET_INLINE_SETUP", token }, frame)).ok, true);
+  const saved = await send(save, frame);
+  assert.equal(saved.profiles.gemini.hasKey, true);
+  assert.equal(JSON.stringify(saved).includes(dummyKey), false);
+  assert.equal((await send({ type: "GET_INLINE_SETUP", token }, { ...frame, documentId: "setup-two" })).ok, false);
+  assert.equal(await send(save, { ...player, id: "another-extension" }), undefined);
+});
+
+test("model settings and optional-host denial do not overwrite existing credentials", async () => {
+  const { send, calls } = boot({ allowHosts: false });
+  await send({ type: "SAVE_PROVIDER_KEY", provider: "openai", apiKey: dummyKey });
+  const saved = await send({
+    type: "SAVE_SETTINGS", slot: { provider: "openai", model: "gpt-6-luna" },
+    preferences: { highlight: true, vision: false, stealth: false }
+  });
+  assert.equal(saved.settings.profiles.openai.hasKey, true);
+  assert.equal(saved.settings.savedModels.length, 2);
+  const result = await send({ type: "TEST_KEY", provider: "openai", model: "gpt-6-luna", apiKey: "" });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /allow access/);
+  assert.equal(calls.length, 0);
+});
+
+test("provider errors never relay raw response text", async () => {
+  const { send } = boot({ settings: { apiKey: dummyKey },
+    response: () => Response.json({ error: { message: "private-reply " + dummyKey } }, { status: 401 }) });
+  const result = await send({ type: "TEST_KEY", provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "" });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /HTTP 401/);
+  assert.doesNotMatch(result.error, /private-reply|fixture-value/);
+});
+
+test("the worker rejects oversized provider replies", async () => {
+  const { send } = boot({ settings: { apiKey: dummyKey },
+    response: () => new Response("A".repeat(256 * 1024 + 1)) });
+  const result = await send({ type: "TEST_KEY", provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "" });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /oversized response/);
+});

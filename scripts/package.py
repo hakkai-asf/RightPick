@@ -1,0 +1,48 @@
+"""Build a reproducible, allowlisted ZIP for unpacked installation."""
+
+import argparse
+import json
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+ROOT = Path(__file__).resolve().parents[1]
+FILES = tuple((ROOT / "scripts" / "extension-files.txt").read_text(encoding="utf-8").splitlines())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("destination", type=Path, nargs="?")
+    args = parser.parse_args()
+    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+    if manifest["manifest_version"] != 3:
+        parser.error("Expected a Manifest V3 extension")
+    output = args.destination or ROOT / "dist" / f"rightpick-{manifest['version']}.zip"
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    contents = {}
+    for name in FILES:
+        if Path(name).name != name or not name:
+            parser.error(f"Invalid release file: {name}")
+        source = ROOT / name
+        if source.is_symlink() or not source.is_file():
+            parser.error(f"Missing or unsupported release file: {name}")
+        data = source.read_bytes()
+        contents[name] = data if source.suffix == ".png" else data.replace(b"\r\n", b"\n")
+
+    with ZipFile(output, "w") as archive:
+        for name, data in sorted(contents.items()):
+            info = ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+
+    with ZipFile(output) as archive:
+        if set(archive.namelist()) != set(contents) or any(
+            archive.read(name) != data for name, data in contents.items()
+        ):
+            raise RuntimeError("ZIP does not match the release file list")
+    print(output.resolve())
+
+
+if __name__ == "__main__":
+    main()

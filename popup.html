@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RightPick: Kahoot AI Answer Assistant</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <img src="icon128.png" alt="" width="46" height="46">
+      <div>
+        <h1>RightPick</h1>
+        <p>Kahoot AI Answer Assistant</p>
+      </div>
+    </div>
+    <button class="nav-button" id="openSettings" type="button" aria-controls="settingsForm" aria-expanded="true" hidden>Settings</button>
+    <button class="nav-button" id="closeSettings" type="button">Overview</button>
+  </header>
+
+  <main>
+    <p class="feedback" id="feedback" role="status"></p>
+
+    <div id="dashboard" hidden>
+      <section class="glass solver" aria-labelledby="assistantTitle">
+        <div class="hero-top">
+          <span class="badge power-status" id="solverStatus" role="status">Loading</span>
+          <select class="glass-select active-model" id="overviewModel" aria-label="Active AI model" disabled></select>
+        </div>
+        <h2 id="assistantTitle">Answer<br>assistant</h2>
+        <label id="dataNotice" class="data-notice" hidden>
+          <input id="acceptDataNotice" type="checkbox">
+          <span>While RightPick is running, send visible question text, choices, and any enabled question image to the selected AI provider.</span>
+        </label>
+        <div class="lens" aria-hidden="true"></div>
+        <button class="primary" id="toggleSolver" type="button" disabled>
+          <span class="power-icon" aria-hidden="true"></span>
+          <span id="powerLabel">Start</span>
+        </button>
+      </section>
+
+      <section class="glass page-card" aria-labelledby="pageTitle">
+        <div class="page-icon" aria-hidden="true"><span></span></div>
+        <div class="page-copy">
+          <h2 id="pageTitle" role="status">Checking active tab…</h2>
+          <p class="page-status" id="pageStatus" role="status"></p>
+          <p class="round-timing" id="roundTiming"></p>
+        </div>
+      </section>
+
+      <section class="session" aria-labelledby="statsTitle">
+        <div class="row stats-header">
+          <h2 id="statsTitle">Session</h2>
+          <button class="reset" type="button" id="reset" disabled>Reset</button>
+        </div>
+        <dl>
+          <div class="glass metric"><dt>Questions solved</dt><dd id="solved">0</dd></div>
+          <div class="glass metric"><dt>Last latency</dt><dd id="latency">—</dd></div>
+        </dl>
+      </section>
+    </div>
+
+    <form id="settingsForm">
+      <fieldset id="settingsFields" disabled>
+        <section class="glass connection" aria-labelledby="connectionTitle">
+          <h2 id="connectionTitle">AI connection</h2>
+          <div class="field">
+            <label for="provider">Provider</label>
+            <select class="glass-select" id="provider">
+              <option value="gemini">Google Gemini</option>
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="openrouter">OpenRouter</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="model">Model ID</label>
+            <input id="model" list="modelPresets" autocomplete="off" spellcheck="false" maxlength="128">
+            <datalist id="modelPresets"></datalist>
+          </div>
+          <div class="field">
+            <label for="apiKey">API key</label>
+            <div class="row key-field">
+              <input id="apiKey" type="password" placeholder="Paste your API key" autocomplete="off" spellcheck="false">
+              <button type="button" id="toggleKey" aria-controls="apiKey" aria-pressed="false">Show</button>
+            </div>
+          </div>
+          <div class="row key-actions">
+            <button type="button" id="saveKey">Save key</button>
+            <button type="button" id="testKey">Test key</button>
+            <button type="button" id="removeKey" hidden>Remove key</button>
+            <span class="badge" id="keyStatus" role="status">No key</span>
+          </div>
+          <p class="key-notice">Keys stay in this browser and are sent only to their provider. Test key sends a short test prompt.</p>
+          <button type="button" id="providerAccess" hidden>Open toolbar setup to allow access</button>
+        </section>
+
+        <section class="glass saved-models" aria-labelledby="savedModelsTitle">
+          <div class="row">
+            <h2 id="savedModelsTitle">Saved models</h2>
+            <span id="savedModelsCount"></span>
+          </div>
+          <ul id="savedModelList"></ul>
+        </section>
+
+        <details class="glass advanced">
+          <summary><h2>Answer settings</h2></summary>
+          <div class="advanced-body">
+            <div class="toggles">
+              <label for="autoClick">Auto-submit · Unavailable <input id="autoClick" type="checkbox" role="switch" disabled></label>
+              <label for="highlight">Highlight answers <input id="highlight" type="checkbox" role="switch"></label>
+              <label for="vision">Include question images <input id="vision" type="checkbox" role="switch"></label>
+              <label for="stealth">Hide status pill and highlights <input id="stealth" type="checkbox" role="switch"></label>
+            </div>
+          </div>
+        </details>
+
+        <button class="primary save" id="save" type="submit">Save settings</button>
+      </fieldset>
+    </form>
+  </main>
+</body>
+</html>
