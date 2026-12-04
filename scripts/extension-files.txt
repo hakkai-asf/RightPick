@@ -2,9 +2,13 @@ manifest.json
 background.js
 providers.js
 content.js
+page-glass.js
 popup.html
 popup.js
 popup.css
+icon16.png
+icon32.png
+icon48.png
 icon128.png
 README.md
 PRIVACY.md

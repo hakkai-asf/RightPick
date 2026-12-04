@@ -95,6 +95,19 @@ test("setup messages never send a saved key back and removing it stops solving",
   assert.equal((await send({ type: "START_SOLVER" })).ok, false);
 });
 
+test("the off-site panel can read its display state without access to credentials or solving", async () => {
+  const { send, calls } = boot({ settings: { apiKey: dummyKey } });
+  const page = { id: "fixture", url: "https://example.com/", tab: { id: 10 }, frameId: 0 };
+  const response = await send({ type: "PAGE_GLASS_READ" }, page);
+  assert.deepEqual(response.status, { enabled: false, hasKey: true });
+  assert.equal(JSON.stringify(response).includes(dummyKey), false);
+  assert.equal(await send({ type: "GET_POPUP" }, page), undefined);
+  assert.equal(await send({ type: "SAVE_PROVIDER_KEY", provider: "gemini", apiKey: dummyKey }, page), undefined);
+  assert.equal(await send(question, page), undefined);
+  assert.equal(await send({ type: "PAGE_GLASS_READ" }, { ...page, frameId: 1 }), undefined);
+  assert.equal(calls.length, 0);
+});
+
 test("inline setup tokens are scoped to the authorized document", async () => {
   const { send } = boot();
   const { token } = await send({ type: "CREATE_INLINE_SETUP" }, player);

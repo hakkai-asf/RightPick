@@ -1,6 +1,10 @@
-# RightPick 2.10.0 release
+# RightPick 2.10.3 release
 
 The source is published under the [MIT license](LICENSE) for unpacked installation. RightPick is independent of Kahoot and is not listed on the Chrome Web Store.
+
+Version 2.10.2 shows the rounded glass dashboard on ordinary websites when users click the toolbar icon. Outside Kahoot, key setup and model changes stay in the browser-owned popup. Protected browser pages also use that popup for the dashboard.
+
+Version 2.10.3 introduces a monochrome icon sized for the toolbar and updates Kahoot Settings with a slim rounded scroll track and a fixed header.
 
 ## Distribution decision
 

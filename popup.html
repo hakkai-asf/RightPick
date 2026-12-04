@@ -7,23 +7,26 @@
   <link rel="stylesheet" href="popup.css">
   <script src="popup.js" defer></script>
 </head>
-<body>
+<body class="native-shell surface">
   <header class="header">
     <div class="brand">
-      <img src="icon128.png" alt="" width="46" height="46">
+      <span class="brand-mark" aria-hidden="true"></span>
       <div>
         <h1>RightPick</h1>
         <p>Kahoot AI Answer Assistant</p>
       </div>
     </div>
-    <button class="nav-button" id="openSettings" type="button" aria-controls="settingsForm" aria-expanded="true" hidden>Settings</button>
-    <button class="nav-button" id="closeSettings" type="button">Overview</button>
+    <div class="header-actions">
+      <button class="nav-button" id="openSettings" type="button" aria-controls="settingsForm" aria-expanded="false">Settings</button>
+      <button class="nav-button" id="closeSettings" type="button" hidden>Back</button>
+      <button class="close-button" id="closePopup" type="button" aria-label="Close RightPick dashboard">×</button>
+    </div>
   </header>
 
   <main>
     <p class="feedback" id="feedback" role="status"></p>
 
-    <div id="dashboard" hidden>
+    <div id="dashboard">
       <section class="glass solver" aria-labelledby="assistantTitle">
         <div class="hero-top">
           <span class="badge power-status" id="solverStatus" role="status">Loading</span>
@@ -36,13 +39,12 @@
         </label>
         <div class="lens" aria-hidden="true"></div>
         <button class="primary" id="toggleSolver" type="button" disabled>
-          <span class="power-icon" aria-hidden="true"></span>
           <span id="powerLabel">Start</span>
         </button>
+        <a class="primary page-launch" id="openKahoot" href="https://kahoot.it/" target="_blank" rel="noopener noreferrer" hidden>Open Kahoot</a>
       </section>
 
       <section class="glass page-card" aria-labelledby="pageTitle">
-        <div class="page-icon" aria-hidden="true"><span></span></div>
         <div class="page-copy">
           <h2 id="pageTitle" role="status">Checking active tab…</h2>
           <p class="page-status" id="pageStatus" role="status"></p>
@@ -62,7 +64,7 @@
       </section>
     </div>
 
-    <form id="settingsForm">
+    <form id="settingsForm" hidden>
       <fieldset id="settingsFields" disabled>
         <section class="glass connection" aria-labelledby="connectionTitle">
           <h2 id="connectionTitle">AI connection</h2>

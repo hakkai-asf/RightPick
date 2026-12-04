@@ -8,6 +8,7 @@ RightPick by Hakkai is an independent browser extension. It is not affiliated wi
 - It sends the question, choices, and optional image over HTTPS to the selected AI service. An early question and its later version with choices may result in two requests. The **Test key** button sends a short test prompt, with no quiz content.
 - The key is sent only to its provider as request authentication. RightPick uses Chrome's local extension storage for keys, model selections, preferences, and the data notice acknowledgment. Browser storage is not a password vault. Use a dedicated API key and limit its quota where your provider allows.
 - Answer counts and timings are held in session storage. RightPick does not persist quiz questions or answers, collect analytics, use a relay run by the developer, or forward your key to other providers. There is no account or sync service run by RightPick.
+- On other websites, clicking RightPick gives it temporary access to display the glass dashboard in that tab. The panel does not read or send the website's content. Provider keys can be entered in the browser-owned popup outside Kahoot.
 
 ## Providers
 

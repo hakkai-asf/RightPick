@@ -1,6 +1,6 @@
 # RightPick: Kahoot AI Answer Assistant
 
-By Hakkai · [MIT license](LICENSE). This independent project is available as source for unpacked installation. See the [privacy notice](PRIVACY.md) and [release notes](RELEASE.md).
+Built by [Hakkai](https://github.com/hakkai-asf) · [MIT license](LICENSE). This independent project is available as source for unpacked installation. See the [privacy notice](PRIVACY.md) and [release notes](RELEASE.md).
 
 RightPick prepares and highlights answers to questions shown on the Kahoot player screen. Set up a provider in **Settings**, then select **Start**. **Stop** cancels pending solver requests and clears highlights. Select or enter the suggested answer yourself.
 
@@ -34,7 +34,11 @@ To explicitly select a browser, pass `brave` or `chrome` to the launcher. Use `-
 2. Click **Load unpacked** and select the folder printed by the installer. On Windows, the installer also copies the folder path to the clipboard. For a manual installation, select the extracted source folder containing `manifest.json`.
 3. Pin **RightPick** from the Extensions menu if you want it in your toolbar.
 
-Chrome and Brave require you to complete **Load unpacked** yourself. The launchers use your existing browser and do not change its profile or installation policy. To update, rerun the launcher from the newer source and click **Reload** on RightPick's extension card. This preserves settings when you keep using the same installed folder.
+Chrome and Brave require you to complete **Load unpacked** yourself. The launchers use your existing browser and do not change its profile or installation policy.
+
+### Update
+
+GitHub pushes do not update unpacked copies. Run `git pull` in your checkout or download and extract the new source ZIP. Rerun the launcher and click **Reload** on RightPick's extension card. If you installed without a launcher, replace the files in the folder you originally loaded and then click **Reload**. Keeping that folder preserves your settings.
 
 ## Connect a provider
 
@@ -42,7 +46,7 @@ Chrome and Brave require you to complete **Load unpacked** yourself. The launche
 2. Click **Test key** to check the connection and approve provider access if prompted. Use **Save model and AI setup** to add a model. Leave the key field blank to keep a saved key.
 3. Open the dashboard, read and acknowledge the data notice, and select **Start**.
 
-Clicking the toolbar icon on `kahoot.it` opens or closes the glass dashboard just below the browser toolbar. Save up to three provider/model combinations in **Settings** and switch between them from the dashboard dropdown. Models from the same provider share its key. To free a slot, remove an inactive model from the saved list. RightPick uses the toolbar popup for setup outside Kahoot or when the embedded panel cannot load.
+The toolbar icon opens the rounded, translucent dashboard over Kahoot and ordinary websites. Outside Kahoot, **Settings** and the model shortcut open in the browser's toolbar popup. Browser-protected pages such as `brave://extensions/` and `chrome://extensions/` use the rounded toolbar popup for the whole dashboard. Use **Settings** to save up to three provider/model combinations, then switch from the dashboard dropdown. Models from the same provider share its key. Remove an inactive model to free a slot.
 
 Existing keys, models, and answer preferences carry over. The 2.10 upgrade starts stopped until you acknowledge the data notice. Keys stay in local extension storage and can be removed in Settings. Each additional provider's host permission is requested when you first connect to it. Available models, image support, quotas, and charges depend on the provider and account.
 

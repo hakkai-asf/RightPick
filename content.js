@@ -43,6 +43,7 @@
   }
 
   const panel = ui("section", "panel glass");
+  const panelBody = ui("div", "panel-body");
   const pill = ui("span", "status-pill glass");
   const dashboard = ui("div");
   const settingsView = ui("div", "settings-view");
@@ -51,7 +52,9 @@
   const panelTitle = ui("h2", "", "RightPick");
   const panelHeader = ui("header", "header");
   const panelBrand = ui("div", "brand");
-  const panelMark = ui("span", "mark", "✓");
+  const panelMark = ui("img", "mark");
+  panelMark.src = chrome.runtime.getURL("icon48.png");
+  panelMark.alt = "";
   const panelName = ui("div");
   const panelSubtitle = ui("p", "subtitle", "Kahoot AI Answer Assistant");
   const panelActions = ui("div", "actions");
@@ -154,7 +157,8 @@
   latencyCard.append(ui("dt", "", "Last latency"), panelLatency);
   panelStats.append(solvedCard, latencyCard);
   dashboard.append(panelHero, panelHelp, panelConnection, sessionHeader, panelStats);
-  panel.append(panelHeader, dashboard, settingsView);
+  panelBody.append(dashboard, settingsView);
+  panel.append(panelHeader, panelBody);
   shadow.append(panel, pill);
   hud.style.cssText = "all:initial;position:fixed;inset:8px clamp(12px, calc(35vw - 220px), 224px) auto auto;z-index:2147483647;pointer-events:none;";
   const glassStyles = new CSSStyleSheet();
@@ -174,17 +178,28 @@
     }
     .status-pill { position: fixed; inset: auto 14px 14px auto; max-width: min(390px, calc(100vw - 28px));
       padding: 8px 13px; border-radius: 999px; font-size: 12px; pointer-events: none; }
-    .panel { width: min(364px, calc(100vw - 24px)); max-height: calc(100dvh - 20px); overflow: auto;
-      scrollbar-width: thin; border-radius: 28px; padding: 15px; }
+    .panel { display: flex; flex-direction: column; width: min(364px, calc(100vw - 24px));
+      max-height: calc(100dvh - 20px); overflow: hidden; border-radius: 28px; padding: 15px; }
+    .panel-body { min-height: 0; overflow: auto; overscroll-behavior-y: contain; scroll-padding-block: 8px; }
+    .panel-body:focus-visible { outline: 2px solid #134997; outline-offset: -2px; border-radius: 16px; }
+    .panel[data-view="settings"] .panel-body { margin-inline-end: -8px; padding-inline-end: 3px; }
+    @media (forced-colors: none) {
+      .panel-body::-webkit-scrollbar { width: 10px; height: 10px; }
+      .panel-body::-webkit-scrollbar-track { background: #ffffff26; border: 2px solid transparent;
+        background-clip: content-box; border-radius: 999px; }
+      .panel-body::-webkit-scrollbar-thumb { background: #3b3b3bb8; border: 2px solid transparent;
+        background-clip: content-box; border-radius: 999px; }
+      .panel-body::-webkit-scrollbar-thumb:hover, .panel-body::-webkit-scrollbar-thumb:active {
+        background-color: #242424e8;
+      }
+      .panel-body::-webkit-scrollbar-button { display: none; }
+    }
     .header, .brand, .actions, .hero-header, .session-header {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
     }
-    .header { margin-bottom: 13px; }
+    .header { flex: none; margin-bottom: 13px; }
     .brand { min-width: 0; }
-    .mark { display: grid; place-items: center; width: 38px; height: 38px; flex: 0 0 38px;
-      border: 1px solid #fffd; border-radius: 12px; color: white; font-size: 22px; line-height: 1;
-      background: linear-gradient(145deg, #fff6, #fff1); text-shadow: 0 1px 4px #2228;
-      box-shadow: inset 0 1px 2px #fffd; }
+    .mark { display: block; width: 38px; height: 38px; flex: 0 0 38px; }
     h2, h3, p, dl, dd { margin: 0; }
     h2 { font-size: 23px; letter-spacing: -.045em; line-height: 1; }
     h3 { font-size: 13px; letter-spacing: -.015em; }
@@ -282,6 +297,15 @@
   function showPreferences(open, { focus = true } = {}) {
     hideSetup();
     preferenceVisit += 1;
+    panel.dataset.view = open ? "settings" : "dashboard";
+    panelBody.tabIndex = open ? 0 : -1;
+    if (open) {
+      panelBody.setAttribute("role", "region");
+      panelBody.setAttribute("aria-label", "RightPick settings");
+    } else {
+      panelBody.removeAttribute("role");
+      panelBody.removeAttribute("aria-label");
+    }
     settingsView.hidden = !open;
     dashboard.hidden = open;
     panelSettings.textContent = open ? "Back" : "Settings";
@@ -292,7 +316,7 @@
       void openSetup();
     }
     preferenceFields.disabled = savePreferences.disabled = !settings || savingPreferences;
-    panel.scrollTop = 0;
+    panelBody.scrollTop = 0;
     if (focus) panelSettings.focus({ preventScroll: true });
   }
 
@@ -316,7 +340,6 @@
     setupNote.hidden = false;
     setupFallback.hidden = true;
     setupView.hidden = false;
-    panel.scrollTop = 0;
     try {
       const { token } = await send("CREATE_INLINE_SETUP");
       if (visit !== setupVisit) return;
@@ -345,7 +368,7 @@
     } else if (event.data?.rightpick === "setup-back") {
       showPreferences(false);
     } else if (event.data?.rightpick === "setup-height" && Number.isInteger(event.data.height)) {
-      setupFrame.style.height = Math.max(310, Math.min(720, event.data.height)) + "px";
+      setupFrame.style.height = Math.max(1, Math.min(4096, event.data.height)) + "px";
     }
   });
 

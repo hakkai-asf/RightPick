@@ -28,8 +28,10 @@ let activeSolves = new AbortController();
 let recentQuestionImage;
 const connectingTabs = new Map();
 const POPUP = "popup.html";
+const SETTINGS_POPUP = POPUP + "?view=settings";
 const isPlayerTab = tab => tab?.url?.startsWith(PLAYER_ORIGIN + "/");
 const setupSlot = tabId => "aiSetup:" + tabId;
+let pageGlassAssets;
 
 function serializeWrite(work) {
   const result = writes.then(work);
@@ -115,10 +117,7 @@ function connectPlayerTab(tabId) {
 
 async function attachOpenPlayerTabs() {
   const tabs = await chrome.tabs.query({ url: PLAYER_ORIGIN + "/*" });
-  await Promise.allSettled(tabs.map(async tab => {
-    await chrome.action.setPopup({ tabId: tab.id, popup: "" });
-    await connectPlayerTab(tab.id);
-  }));
+  await Promise.allSettled(tabs.map(tab => connectPlayerTab(tab.id)));
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -127,34 +126,56 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(() => {
   void attachOpenPlayerTabs().catch(() => {});
 });
-chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
-  if (!change.url && !change.status) return;
-  void chrome.action.setPopup({ tabId, popup: isPlayerTab(tab) ? "" : POPUP }).catch(() => {});
-});
 chrome.tabs.onRemoved.addListener(tabId => {
   void chrome.storage.session.remove(setupSlot(tabId)).catch(() => {});
 });
 
-async function showNativeSetup(tab) {
-  await chrome.action.setPopup({ tabId: tab.id, popup: POPUP });
+async function showNativePopup(tab, path = POPUP) {
+  await chrome.action.setPopup({ tabId: tab.id, popup: path });
   try {
     await chrome.action.openPopup({ windowId: tab.windowId });
   } finally {
-    if (isPlayerTab(await chrome.tabs.get(tab.id))) {
-      await chrome.action.setPopup({ tabId: tab.id, popup: "" });
-    }
+    await chrome.action.setPopup({ tabId: tab.id, popup: "" }).catch(() => {});
   }
+}
+
+async function openPageGlass(tab) {
+  if (!/^https?:\/\//i.test(tab.url || "")) return false;
+  const [assets] = await Promise.all([
+    pageGlassAssets ??= Promise.all([POPUP, "popup.css", "icon48.png"].map(async path => {
+      const response = await fetch(chrome.runtime.getURL(path));
+      if (!response.ok) throw new Error("Could not load the RightPick panel.");
+      if (path === "icon48.png") {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return btoa(String.fromCharCode(...bytes));
+      }
+      return response.text();
+    })).catch(error => {
+      pageGlassAssets = undefined;
+      throw error;
+    }),
+    chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["page-glass.js"] })
+  ]);
+  const [markup, css, icon] = assets;
+  const result = await chrome.tabs.sendMessage(
+    tab.id, { type: "RIGHTPICK_PAGE_GLASS", markup, css, icon }, { frameId: 0 }
+  );
+  return Boolean(result?.handled);
 }
 
 async function toggleGlassPanel(tab) {
   if (tab.id == null) return;
-  if (!isPlayerTab(tab) || !(await connectPlayerTab(tab.id))) return showNativeSetup(tab);
+  if (!isPlayerTab(tab)) {
+    if (!(await openPageGlass(tab))) await showNativePopup(tab);
+    return;
+  }
+  if (!(await connectPlayerTab(tab.id))) return showNativePopup(tab);
   const result = await chrome.tabs.sendMessage(tab.id, { type: "RIGHTPICK_DASHBOARD", release: RELEASE }, { frameId: 0 });
-  if (!result?.handled) await showNativeSetup(tab);
+  if (!result?.handled) await showNativePopup(tab);
 }
 
 chrome.action.onClicked.addListener(tab => {
-  void toggleGlassPanel(tab).catch(() => showNativeSetup(tab)).catch(() => {});
+  void toggleGlassPanel(tab).catch(() => showNativePopup(tab)).catch(() => {});
 });
 
 async function activePlayerStatus() {
@@ -526,6 +547,37 @@ function fromKahoot(sender) {
   try { return new URL(sender.url).origin === PLAYER_ORIGIN; } catch { return false; }
 }
 
+function fromWebPage(sender) {
+  return sender.tab?.id != null && sender.frameId === 0 && /^https?:\/\//i.test(sender.url || "");
+}
+
+async function handlePageGlass(message, sender) {
+  switch (message.type) {
+    case "PAGE_GLASS_READ": {
+      const settings = publicSettings(await getSettings());
+      return {
+        status: { enabled: settings.enabled, hasKey: settings.hasKey },
+        modelLabel: settings.model + " · " + PROVIDERS[settings.provider].name,
+        stats: await getStats()
+      };
+    }
+    case "PAGE_GLASS_SETTINGS":
+      await showNativePopup(sender.tab, SETTINGS_POPUP);
+      return {};
+    case "PAGE_GLASS_MODELS":
+      await showNativePopup(sender.tab);
+      return {};
+    case "PAGE_GLASS_STOP": {
+      const settings = publicSettings(await solverState(message, false));
+      return { status: { enabled: settings.enabled, hasKey: settings.hasKey } };
+    }
+    case "PAGE_GLASS_RESET":
+      return { stats: await resetStats() };
+    default:
+      throw new Error("Unknown page panel request.");
+  }
+}
+
 async function handlePopup(message) {
   switch (message.type) {
     case "GET_POPUP":
@@ -635,7 +687,7 @@ async function handleKahoot(message, sender) {
       return { token };
     }
     case "OPEN_NATIVE_SETUP":
-      await showNativeSetup(sender.tab);
+      await showNativePopup(sender.tab, SETTINGS_POPUP);
       return {};
     case "SAVE_PANEL_PREFERENCES":
       return { settings: publicSettings(await saveSettings(panelPreferencePatch(message.preferences))) };
@@ -679,8 +731,10 @@ async function handleKahoot(message, sender) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || typeof message?.type !== "string") return false;
   const popupUrl = chrome.runtime.getURL(POPUP);
-  const handler = sender.url === popupUrl && !sender.frameId ? handlePopup :
+  const nativePopup = sender.url === popupUrl || sender.url === chrome.runtime.getURL(SETTINGS_POPUP);
+  const handler = nativePopup && !sender.frameId ? handlePopup :
     sender.url?.startsWith(popupUrl + "#") ? handleInlineSetup :
+      message.type.startsWith("PAGE_GLASS_") && fromWebPage(sender) ? handlePageGlass :
       fromKahoot(sender) ? handleKahoot : null;
   if (!handler) return false;
 

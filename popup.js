@@ -11,12 +11,14 @@ const feedback = $("feedback");
 const power = $("toggleSolver");
 const openSettings = $("openSettings");
 const closeSettings = $("closeSettings");
+const openKahoot = $("openKahoot");
 const overviewModel = $("overviewModel");
 const removeKey = $("removeKey");
 const dataNotice = $("dataNotice");
 const acceptDataNotice = $("acceptDataNotice");
 const switches = ["highlight", "vision", "stealth"];
 const inline = window.top !== window;
+const startsInSettings = inline || new URLSearchParams(location.search).get("view") === "settings";
 const setupToken = inline ? location.hash.slice(1) : "";
 if (inline) document.documentElement.classList.add("inline-setup");
 
@@ -26,6 +28,7 @@ let savedModels = [];
 let activeModel;
 let provider;
 let enabled = false;
+let onKahoot = null;
 let needsConsent = true;
 let dirty = false;
 let busy = false;
@@ -50,33 +53,39 @@ function show(element, message, level = "") {
 }
 
 async function updatePageStatus() {
-  if (checkingTab || document.hidden) return;
+  if (checkingTab || document.hidden || $("dashboard").hidden) return;
   checkingTab = true;
   try {
     const { page } = await send("GET_TAB_STATUS");
+    onKahoot = page.onKahoot;
     show($("pageTitle"), page.onKahoot ? "You’re on Kahoot" : "Outside Kahoot", page.onKahoot ? "success" : "");
     show($("pageStatus"), page.status, page.level);
     show($("roundTiming"), page.timing || "");
   } catch (error) {
+    onKahoot = null;
     show($("pageTitle"), "Kahoot status unavailable", "error");
     show($("pageStatus"), error.message, "error");
     show($("roundTiming"), "");
   } finally {
     checkingTab = false;
+    renderPower();
   }
 }
 
 function renderPower() {
   const hasKey = Boolean(profiles?.[activeModel?.provider]?.hasKey);
-  const canStart = hasKey && (!needsConsent || acceptDataNotice.checked);
-  dataNotice.hidden = !hasKey || !needsConsent;
+  const canStart = onKahoot === true && hasKey && (!needsConsent || acceptDataNotice.checked);
+  dataNotice.hidden = onKahoot !== true || !hasKey || !needsConsent;
+  const showSiteLink = onKahoot === false && !enabled;
+  power.hidden = showSiteLink;
+  openKahoot.hidden = !showSiteLink;
   $("powerLabel").textContent = enabled ? "Stop" : "Start";
   power.dataset.running = String(enabled);
   power.disabled = !profiles || busy || (!enabled && !canStart);
   show($("solverStatus"), enabled ? "Running" : hasKey ? "Stopped" : "API key required", enabled ? "success" : "");
 }
 
-function showSettings(open, focusKey = false) {
+function showSettings(open, { focus = true } = {}) {
   $("dashboard").hidden = open;
   form.hidden = !open;
   openSettings.hidden = open;
@@ -84,12 +93,15 @@ function showSettings(open, focusKey = false) {
   closeSettings.hidden = !open;
   show(feedback, "");
   if (!open) setKeyVisible(false);
-  (open ? (focusKey ? keyInput : closeSettings) : openSettings).focus();
+  if (focus) (open ? closeSettings : openSettings).focus();
   document.documentElement.scrollTop = 0;
+  if (!open) void updatePageStatus();
 }
 
+if (startsInSettings) showSettings(true, { focus: false });
 openSettings.addEventListener("click", () => showSettings(true));
 closeSettings.addEventListener("click", () => showSettings(false));
+$("closePopup").addEventListener("click", () => window.close());
 
 function setKeyVisible(visible) {
   keyInput.type = visible ? "text" : "password";

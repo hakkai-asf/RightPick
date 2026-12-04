@@ -2,11 +2,11 @@
   "manifest_version": 3,
   "name": "RightPick: Kahoot AI Answer Assistant",
   "short_name": "RightPick",
-  "version": "2.10.0",
+  "version": "2.10.3",
   "description": "By Hakkai. Get AI answer suggestions for Kahoot with live status, answer highlights, and up to three saved models.",
   "minimum_chrome_version": "127",
-  "icons": { "128": "icon128.png" },
-  "permissions": ["storage", "scripting"],
+  "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },
+  "permissions": ["storage", "scripting", "activeTab"],
   "host_permissions": [
     "https://kahoot.it/*",
     "https://generativelanguage.googleapis.com/*",
@@ -20,12 +20,11 @@
   "background": { "service_worker": "background.js" },
   "action": {
     "default_title": "RightPick: Kahoot AI Answer Assistant",
-    "default_popup": "popup.html",
-    "default_icon": { "128": "icon128.png" }
+    "default_icon": { "16": "icon16.png", "32": "icon32.png" }
   },
   "web_accessible_resources": [
     {
-      "resources": ["popup.html"],
+      "resources": ["popup.html", "icon48.png"],
       "matches": ["https://kahoot.it/*"]
     }
   ],
