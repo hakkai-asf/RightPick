@@ -28,28 +28,70 @@ if [ ! -f "$files" ]; then
   printf '%s\n' 'Extract or clone the full RightPick repository first.' >&2
   exit 1
 fi
-while IFS= read -r file; do
+absolute_target() {
+  case "$target" in
+    /*) ;;
+    *) target="$PWD/$target" ;;
+  esac
+  target=${target%/}
+  if [ -z "$target" ] || [ -L "$target" ]; then
+    printf '%s\n' 'Choose a regular installation folder.' >&2
+    exit 1
+  fi
+  mkdir -p -- "$target"
+  target=$(CDPATH='' cd -- "$target" && pwd -P)
+}
+
+while IFS= read -r file || [ -n "$file" ]; do
+  case "$file" in
+    ''|[!a-zA-Z0-9]*|*[!a-zA-Z0-9_.-]*)
+      printf 'Invalid installation file name: %s\n' "$file" >&2
+      exit 1
+      ;;
+  esac
   if [ ! -f "$source_dir/$file" ] || [ -L "$source_dir/$file" ]; then
     printf 'Missing or invalid source file: %s\n' "$file" >&2
     exit 1
   fi
 done < "$files"
-if [ -L "$target" ] || { [ -d "$target" ] && [ ! -f "$target/.rightpick-managed" ] &&
-     [ -n "$(ls -A -- "$target")" ]; }; then
+absolute_target
+marker="$target/.rightpick-managed"
+if [ "$target" = "$source_dir" ] || [ -L "$marker" ] ||
+   { [ ! -f "$marker" ] && [ -n "$(ls -A -- "$target")" ]; }; then
   printf 'Existing folder left alone. Load the source folder manually: %s\n' "$source_dir" >&2
   exit 1
 fi
-mkdir -p -- "$target"
-: > "$target/.rightpick-managed"
-while IFS= read -r file; do
-  if [ -L "$target/$file" ]; then
-    printf 'Refusing to overwrite a symbolic link: %s\n' "$target/$file" >&2
+while IFS= read -r file || [ -n "$file" ]; do
+  if [ -L "$target/$file" ] || { [ -e "$target/$file" ] && [ ! -f "$target/$file" ]; }; then
+    printf 'Refusing to replace a link or special file: %s\n' "$target/$file" >&2
     exit 1
   fi
 done < "$files"
-while IFS= read -r file; do
-  cp -- "$source_dir/$file" "$target/$file"
+stage="$target/.rightpick-staging"
+if ! mkdir -- "$stage"; then
+  printf 'Another install may be running. Check this staging folder: %s\n' "$stage" >&2
+  exit 1
+fi
+cleanup_stage() {
+  while IFS= read -r staged || [ -n "$staged" ]; do
+    rm -f -- "$stage/$staged"
+  done < "$files"
+  rmdir -- "$stage"
+}
+trap cleanup_stage EXIT
+trap 'exit 1' HUP INT TERM
+
+while IFS= read -r file || [ -n "$file" ]; do
+  cp -- "$source_dir/$file" "$stage/$file"
 done < "$files"
+[ -f "$stage/manifest.json" ] || exit 1
+[ -f "$marker" ] || touch -- "$marker"
+while IFS= read -r file || [ -n "$file" ]; do
+  [ "$file" = manifest.json ] || mv -f -- "$stage/$file" "$target/$file"
+done < "$files"
+mv -f -- "$stage/manifest.json" "$target/manifest.json"
+cleanup_stage
+trap - EXIT HUP INT TERM
 
 printf '\nRightPick files are ready in %s\n' "$target"
 printf '%s\n' '1. On the Extensions page, turn on Developer mode.' \

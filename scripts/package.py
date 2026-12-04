@@ -21,6 +21,7 @@ def main():
     suffix = "-store" if args.store else ""
     output = args.destination or ROOT / "dist" / f"rightpick-{manifest['version']}{suffix}.zip"
     output.parent.mkdir(parents=True, exist_ok=True)
+    image_directory = ROOT / "docs" / "images"
 
     contents = {}
     for name in FILES:
@@ -33,6 +34,12 @@ def main():
             parser.error(f"Missing or unsupported release file: {name}")
         data = source.read_bytes()
         contents[name] = data if source.suffix == ".png" else data.replace(b"\r\n", b"\n")
+
+    if not args.store:
+        for name in ("dashboard.png", "settings.png", "promo.png", "marquee.png"):
+            contents[f"docs/images/{name}"] = (image_directory / name).read_bytes()
+        for name in ("distribution.md", "permissions.md"):
+            contents[f"docs/{name}"] = (ROOT / "docs" / name).read_bytes().replace(b"\r\n", b"\n")
 
     with ZipFile(output, "w") as archive:
         for name, data in sorted(contents.items()):

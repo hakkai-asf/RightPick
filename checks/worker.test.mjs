@@ -15,7 +15,7 @@ const question = {
   options: [{ index: 0, text: "Mars" }, { index: 1, text: "Earth" }]
 };
 
-function boot({ settings, allowHosts = true, response } = {}) {
+function boot({ settings, allowHosts = true, response, keyStore = new Map() } = {}) {
   const calls = [];
   const trust = [];
   const storage = initial => {
@@ -33,6 +33,35 @@ function boot({ settings, allowHosts = true, response } = {}) {
   };
   const local = storage({ settings });
   const session = storage({});
+  const indexedDB = {
+    open() {
+      const openRequest = {};
+      queueMicrotask(() => {
+        openRequest.result = {
+          close() {},
+          transaction() {
+            const transaction = {
+              objectStore: () => ({
+                get(id) {
+                  const request = {};
+                  queueMicrotask(() => {
+                    request.result = keyStore.get(id);
+                    request.onsuccess();
+                    transaction.oncomplete();
+                  });
+                  return request;
+                },
+                add(key, id) { keyStore.set(id, structuredClone(key)); }
+              })
+            };
+            return transaction;
+          }
+        };
+        openRequest.onsuccess();
+      });
+      return openRequest;
+    }
+  };
   const event = { addListener() {} };
   let handler;
   const chrome = {
@@ -49,8 +78,11 @@ function boot({ settings, allowHosts = true, response } = {}) {
     permissions: { contains: async () => allowHosts }
   };
   const context = vm.createContext({
-    URL, AbortController, TextDecoder, clearTimeout, setTimeout, crypto, performance, btoa, chrome,
-    importScripts(file) { vm.runInContext(source(file), context, { filename: file }); },
+    URL, AbortController, TextDecoder, TextEncoder, clearTimeout, setTimeout,
+    crypto, performance, atob, btoa, chrome, indexedDB,
+    importScripts(...files) {
+      for (const file of files) vm.runInContext(source(file), context, { filename: file });
+    },
     async fetch(url, options) {
       calls.push({ url: String(url), options });
       return response?.() ?? Response.json({
@@ -86,13 +118,39 @@ test("setup messages never send a saved key back and removing it stops solving",
   assert.equal(saved.settings.profiles.gemini.hasKey, true);
   assert.equal(JSON.stringify(saved).includes(dummyKey), false);
   assert.equal(JSON.stringify(await send({ type: "GET_POPUP" })).includes(dummyKey), false);
-  assert.equal((await local.get("settings")).settings.profiles.gemini.apiKey, dummyKey);
+  const stored = (await local.get("settings")).settings;
+  assert.equal(JSON.stringify(stored).includes(dummyKey), false);
+  assert.equal(stored.profiles.gemini.credential.version, 1);
   assert.deepEqual(trust, ["TRUSTED_CONTEXTS"]);
   assert.equal((await send({ type: "START_SOLVER", acceptsDataNotice: true })).ok, true);
   const removed = await send({ type: "REMOVE_PROVIDER_KEY", provider: "gemini" });
   assert.equal(removed.settings.enabled, false);
   assert.equal(removed.settings.profiles.gemini.hasKey, false);
+  assert.equal((await local.get("settings")).settings.profiles.gemini.credential, undefined);
   assert.equal((await send({ type: "START_SOLVER" })).ok, false);
+});
+
+test("legacy API keys migrate and stay usable after the service worker restarts", async () => {
+  const keyStore = new Map();
+  const old = { profiles: { gemini: { apiKey: dummyKey, model: "gemini-3.5-flash-lite" } } };
+  const first = boot({ settings: old, keyStore });
+  const opened = await first.send({ type: "GET_POPUP" });
+  assert.equal(opened.settings.hasKey, true);
+  const encrypted = (await first.local.get("settings")).settings;
+  assert.equal(JSON.stringify(encrypted).includes(dummyKey), false);
+  assert.equal(keyStore.get("provider-storage").extractable, false);
+
+  const restarted = boot({ settings: encrypted, keyStore });
+  const status = await restarted.send({ type: "TEST_KEY", provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "" });
+  assert.equal(status.ok, false);
+  assert.match(status.error, /unexpected test response/);
+  assert.equal(restarted.calls[0].options.headers["x-goog-api-key"], dummyKey);
+
+  const foreign = boot({ settings: encrypted });
+  const locked = await foreign.send({ type: "GET_POPUP" });
+  assert.equal(locked.ok, false);
+  assert.match(locked.error, /could not unlock/);
+  assert.deepEqual((await foreign.local.get("settings")).settings, encrypted);
 });
 
 test("the off-site panel can read its display state without access to credentials or solving", async () => {

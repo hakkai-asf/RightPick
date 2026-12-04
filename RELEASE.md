@@ -1,6 +1,14 @@
-# RightPick 2.10.4 release
+# RightPick releases
 
 The source is published under the [MIT license](LICENSE) for unpacked installation. RightPick is independent of Kahoot and is not listed on the Chrome Web Store.
+
+## 2.10.5
+
+- Credits creator Harry Lagto (Hakkai) and adds a public gallery, platform-specific install steps, and a troubleshooting guide.
+- Encrypts provider API keys with AES-GCM and migrates existing saved keys on update. The encryption key stays in the original browser profile. Keep using the same unpacked extension folder and profile to preserve access.
+- Stages installer files before updating the managed folder and rejects linked targets, linked files, invalid file names and unmanaged folders. Updates replace file entries rather than writing through existing hard links.
+
+## Earlier releases
 
 Version 2.10.2 shows the rounded glass dashboard on ordinary websites when users click the toolbar icon. Outside Kahoot, key setup and model changes stay in the browser-owned popup. Protected browser pages also use that popup for the dashboard.
 
@@ -13,7 +21,7 @@ Version 2.10.4 adds transparent padding to the 128-pixel listing icon, clarifies
 - Kahoot's [guidance on answer tools](https://support.kahoot.com/hc/en-us/articles/40016051967261-Can-I-cheat-on-Kahoot-Hacks-bots-and-how-hosts-keep-games-fair) expressly covers extensions that provide live answers. Its [acceptable use policy](https://trust.kahoot.com/acceptable-use-policy/) also restricts unauthorized software access. The source license covers RightPick's code only.
 - The [Chrome Web Store agreement](https://developer.chrome.com/docs/webstore/program-policies/terms) prohibits knowingly violating third-party terms. A disclaimer or the absence of auto-submit does not resolve the live answering feature. Written authorization or a separate practice-only product would require reevaluation before a listing.
 - The [Gemini API terms](https://ai.google.dev/gemini-api/terms) also restrict clients directed at or likely to be accessed by people under 18. A future classroom or practice edition needs its own review of provider eligibility as well as Store requirements.
-- A public Store candidate still needs an authorized review setup, verified provider data practices, and a credential-storage review. The repository hosts the [privacy notice](PRIVACY.md). See [Chrome Web Store submission requirements](https://developer.chrome.com/docs/webstore/publish).
+- A public Store candidate still needs an authorized review setup and verified provider data practices. The repository hosts the [privacy notice](PRIVACY.md) and a [distribution summary](docs/distribution.md). See [Chrome Web Store submission requirements](https://developer.chrome.com/docs/webstore/publish).
 
 ## Audit and changes
 
@@ -31,7 +39,7 @@ Version 2.10.4 adds transparent padding to the 128-pixel listing icon, clarifies
 From the repository root, use Node.js 22 or newer and Python 3:
 
 ```sh
-node --test checks/worker.test.mjs
+node --test checks/worker.test.mjs checks/install.test.mjs
 python scripts/package.py
 python scripts/package.py --store
 ```

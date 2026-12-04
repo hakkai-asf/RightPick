@@ -1,6 +1,7 @@
 manifest.json
 background.js
 providers.js
+credentials.js
 content.js
 page-glass.js
 popup.html

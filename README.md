@@ -1,18 +1,22 @@
 # RightPick: Kahoot AI Answer Assistant
 
-Built by [Hakkai](https://github.com/hakkai-asf) · [MIT license](LICENSE). This independent project is available as source for unpacked installation. See the [privacy notice](PRIVACY.md) and [release notes](RELEASE.md).
+<img src="docs/images/marquee.png" alt="RightPick's white checkmark on layered graphite cards" width="850">
 
-RightPick prepares and highlights answers to questions shown on the Kahoot player screen. Set up a provider in **Settings**, then select **Start**. **Stop** cancels pending solver requests and clears highlights. Select or enter the suggested answer yourself.
+Created by **Harry Lagto ([Hakkai](https://github.com/hakkai-asf))** · [MIT license](LICENSE) · [Privacy](PRIVACY.md) · [Release notes](RELEASE.md) · [Support](https://github.com/hakkai-asf/RightPick/issues)
 
-RightPick stays stopped until the selected provider has a saved API key. Switching to a provider without a key stops the assistant and clears its answer highlights.
+RightPick uses an AI provider you choose to suggest answers for visible Kahoot player questions. It highlights the suggestion for you to select or enter. The extension is open-source, runs without runtime dependencies, and supports unpacked installation in desktop Chrome and Brave.
 
 ## Install
 
-RightPick supports current versions of Brave and Chrome. The launchers copy the extension to a stable folder in your user account and open the browser's Extensions page. When one supported browser is running, the launcher tries that one first. The launchers use built-in system commands and run without administrator access.
+Download and extract the [latest source ZIP](https://github.com/hakkai-asf/RightPick/archive/refs/heads/main.zip), or clone the project with Git. The launchers prepare a stable folder in your user account without administrator access. A current desktop Chrome or Brave is required. Android and iOS browsers do not run this desktop extension.
 
-### Windows
+| Platform | From the extracted ZIP | Default extension folder |
+| --- | --- | --- |
+| Windows | Double-click **install.cmd** | `%LOCALAPPDATA%\RightPick\extension` |
+| macOS | Open Terminal in the extracted folder and run `sh install.sh` | `~/Library/Application Support/RightPick/extension` |
+| Linux | Open a terminal in the extracted folder and run `sh install.sh` | `${XDG_DATA_HOME:-$HOME/.local/share}/RightPick/extension` |
 
-Download and extract the [source ZIP](https://github.com/hakkai-asf/RightPick/archive/refs/heads/main.zip), then double-click **install.cmd**. Or run these commands with Git installed:
+**Windows PowerShell**
 
 ```powershell
 git clone https://github.com/hakkai-asf/RightPick.git
@@ -20,38 +24,72 @@ cd RightPick
 .\install.cmd
 ```
 
-### macOS and Linux
+**macOS or Linux**
 
 ```sh
 git clone https://github.com/hakkai-asf/RightPick.git && sh RightPick/install.sh
 ```
 
-To explicitly select a browser, pass `brave` or `chrome` to the launcher. Use `--no-launch` to only copy the files.
+Pass `brave` or `chrome` to select a browser, or use `--no-launch` to prepare the folder and open the browser yourself. On Linux, the Chrome option also looks for Chromium. For a manual install on any supported desktop, use the extracted folder that contains `manifest.json` and skip the launcher.
 
-### Finish in your browser
+### Load in the browser
 
-1. On `brave://extensions/` or `chrome://extensions/`, turn on **Developer mode**.
-2. Click **Load unpacked** and select the folder printed by the installer. On Windows, the installer also copies the folder path to the clipboard. For a manual installation, select the extracted source folder containing `manifest.json`.
-3. Pin **RightPick** from the Extensions menu if you want it in your toolbar.
+1. Open `chrome://extensions/` in Chrome or Chromium, or `brave://extensions/` in Brave.
+2. Turn on **Developer mode**, click **Load unpacked**, and choose the folder printed by the launcher. The Windows launcher copies the path when opening the browser.
+3. Pin RightPick from the browser's Extensions menu and refresh any existing Kahoot player tab.
 
-Chrome and Brave require you to complete **Load unpacked** yourself. The launchers use your existing browser and do not change its profile or installation policy.
+A managed browser may block Developer mode. Check with your device administrator if **Load unpacked** is unavailable. [Chrome's unpacked-install guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
 
-### Update
+### Update or uninstall
 
-GitHub pushes do not update unpacked copies. Run `git pull` in your checkout or download and extract the new source ZIP. Rerun the launcher and click **Reload** on RightPick's extension card. If you installed without a launcher, replace the files in the folder you originally loaded and then click **Reload**. Keeping that folder preserves your settings.
+For an unpacked update, run `git pull` or download the new ZIP. Rerun the launcher, then click **Reload** on RightPick's extension card. For a manual install, update the files in the original folder, then click **Reload**. Keep the same folder and browser profile to retain access to saved settings and encrypted keys. GitHub pushes do not update installed copies automatically.
 
-## Connect a provider
+To uninstall, select **Remove** on RightPick's extension card. You can then delete the copied extension folder if you no longer need it.
 
-1. Open RightPick and choose **Settings**. Select **Google Gemini**, **OpenAI**, **Anthropic**, or **OpenRouter**, paste your own key, and click **Save key**.
-2. Click **Test key** to check the connection and approve provider access if prompted. Use **Save model and AI setup** to add a model. Leave the key field blank to keep a saved key.
-3. Open the dashboard, read and acknowledge the data notice, and select **Start**.
+## Connect and use
 
-The toolbar icon opens the rounded, translucent dashboard over Kahoot and ordinary websites. Outside Kahoot, **Settings** and the model shortcut open in the browser's toolbar popup. Browser-protected pages such as `brave://extensions/` and `chrome://extensions/` use the rounded toolbar popup for the whole dashboard. Use **Settings** to save up to three provider/model combinations, then switch from the dashboard dropdown. Models from the same provider share its key. Remove an inactive model to free a slot.
+1. Open **Settings**, choose Google Gemini, OpenAI, Anthropic, or OpenRouter, paste your own API key, and select **Save key**.
+2. Use **Test key** to check the connection. Approve provider access if prompted. Save up to three model presets, then switch models from the dashboard.
+3. On the Kahoot player screen, read the in-app data notice and select **Start**. Select or enter any suggested answer yourself. **Stop** cancels pending requests and clears highlights.
 
-Existing keys, models, and answer preferences carry over. The 2.10 upgrade starts stopped until you acknowledge the data notice. Keys stay in local extension storage and can be removed in Settings. Each additional provider's host permission is requested when you first connect to it. Available models, image support, quotas, and charges depend on the provider and account.
+| Shortcut | Action |
+| --- | --- |
+| `Alt+K` | Rescan the current question while RightPick is running. |
+| `Alt+S` | Hide or show the status pill and answer highlights. |
 
-**Alt+K** rescans the question while running. The bottom-right pill shows live status while the dashboard is closed. **Alt+S** hides or restores the pill and answer highlights.
+Provider key portals: [Google AI Studio](https://aistudio.google.com/apikey) · [OpenAI](https://platform.openai.com/api-keys) · [Anthropic](https://platform.claude.com/) · [OpenRouter](https://openrouter.ai/keys)
 
-When Kahoot displays a question before the choices, RightPick asks the provider for a short answer in advance and tries to match it locally. If that request is still pending when choices appear, RightPick immediately starts a choice-aware request and shows the first usable result. This can use two requests for a question. Fresh answers still depend on provider speed.
+### Screenshots
 
-[Google AI Studio keys](https://aistudio.google.com/apikey) · [OpenAI API keys](https://platform.openai.com/api-keys) · [Anthropic Console](https://platform.claude.com/) · [OpenRouter keys](https://openrouter.ai/keys)
+<a href="docs/images/dashboard.png"><img src="docs/images/dashboard.png" alt="RightPick dashboard with model selection, connection status, and session stats" width="420"></a>
+<a href="docs/images/settings.png"><img src="docs/images/settings.png" alt="RightPick Settings with provider selection, API key controls, and saved models" width="420"></a>
+
+The previews show the dashboard and Settings with sample state. The floating dashboard appears over ordinary websites when permitted. Browser-protected pages use the toolbar popup.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| The launcher cannot find my browser | Open the browser's Extensions page manually and use the printed folder. |
+| My key is saved, but Start is disabled | Open a `kahoot.it` player tab, select a model whose provider has a key, and acknowledge the data notice. |
+| The provider returns a model, access, or quota error | Use **Test key**, confirm the model ID and permissions, and check your provider account's quotas and billing. |
+| The game shows only shapes or colors | RightPick needs visible question text or an enabled question image it can access. Hosts control what appears on player devices. |
+| I updated and still see the old interface | Click **Reload** on the existing RightPick card, then refresh the player page. |
+
+## Privacy and distribution
+
+Your API key is encrypted in your browser profile and sent only to its provider as authentication. When enabled, RightPick sends the visible question, choices and any enabled image to the selected provider over HTTPS. Provider plans, retention, audience eligibility and region rules vary. Read the [privacy notice](PRIVACY.md) and [permissions reference](docs/permissions.md).
+
+RightPick is distributed as source for unpacked use. There is no Chrome Web Store listing or affiliation with Kahoot! AS. Kahoot prohibits live answer tools under its terms. The [distribution notes](docs/distribution.md) explain the Store review hold and document the packaging and artwork.
+
+<a href="docs/images/promo.png"><img src="docs/images/promo.png" alt="RightPick promotional tile" width="220"></a>
+<img src="icon128.png" alt="RightPick's 128-pixel extension icon" width="80">
+
+## Develop and report problems
+
+```sh
+node --test checks/worker.test.mjs checks/install.test.mjs
+python scripts/package.py
+```
+
+The tests use Node.js 22 or newer. Packaging uses Python 3. [Open an issue](https://github.com/hakkai-asf/RightPick/issues) with your OS, browser version, RightPick version, installation path used, and steps to reproduce. Keep API keys and private quiz content out of issue reports.

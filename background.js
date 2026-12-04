@@ -1,6 +1,6 @@
 "use strict";
 
-importScripts("providers.js");
+importScripts("providers.js", "credentials.js");
 
 const DEFAULT_SETTINGS = Object.freeze({
   provider: "gemini",
@@ -24,6 +24,7 @@ const EMPTY_STATS = { solved: 0, latency: null, epoch: 0 };
 const storageReady = chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })
   .then(() => true, () => false);
 let writes = Promise.resolve();
+let settingsMigration;
 let activeSolves = new AbortController();
 let recentQuestionImage;
 const connectingTabs = new Map();
@@ -86,9 +87,42 @@ function normalizeSettings(input) {
   return settings;
 }
 
-async function getSettings() {
+async function persistSettings(settings) {
+  const profiles = await Promise.all(Object.entries(settings.profiles).map(async ([provider, profile]) => [
+    provider,
+    {
+      model: profile.model,
+      ...(profile.apiKey && { credential: await sealProviderKey(provider, profile.apiKey) })
+    }
+  ]));
+  await chrome.storage.local.set({ settings: { ...settings, profiles: Object.fromEntries(profiles) } });
+}
+
+async function readSettings() {
   const { settings } = await chrome.storage.local.get("settings");
-  return normalizeSettings(settings);
+  if (!settings) return undefined;
+  const profiles = await Promise.all(Object.keys(PROVIDERS).map(async provider => {
+    const profile = settings.profiles?.[provider] ?? (provider === "gemini" ? settings : {});
+    const apiKey = profile.credential ? await unsealProviderKey(provider, profile.credential) : profile.apiKey;
+    return [provider, { model: profile.model, apiKey }];
+  }));
+  return { ...settings, profiles: Object.fromEntries(profiles) };
+}
+
+async function migrateCredentials() {
+  const { settings } = await chrome.storage.local.get("settings");
+  if (Object.hasOwn(settings ?? {}, "apiKey") ||
+      Object.values(settings?.profiles ?? {}).some(profile => profile && Object.hasOwn(profile, "apiKey"))) {
+    await persistSettings(normalizeSettings(await readSettings()));
+  }
+}
+
+async function getSettings() {
+  await (settingsMigration ??= migrateCredentials().catch(error => {
+    settingsMigration = undefined;
+    throw error;
+  }));
+  return normalizeSettings(await readSettings());
 }
 
 function publicSettings(settings) {
@@ -121,6 +155,7 @@ async function attachOpenPlayerTabs() {
 }
 
 chrome.runtime.onInstalled.addListener(() => {
+  void storageReady.then(secured => secured && getSettings()).catch(() => {});
   void attachOpenPlayerTabs().catch(() => {});
 });
 chrome.runtime.onStartup.addListener(() => {
@@ -218,7 +253,7 @@ async function saveSettings(patch) {
     if (patch.enabled === true && settings.consentVersion !== DATA_NOTICE_VERSION) {
       throw new Error("Confirm the AI data notice before starting RightPick.");
     }
-    await chrome.storage.local.set({ settings });
+    await persistSettings(settings);
     if (changed || !settings.enabled) {
       activeSolves.abort();
       activeSolves = new AbortController();
@@ -707,7 +742,7 @@ async function handleKahoot(message, sender) {
       return serializeWrite(async () => {
         const settings = await getSettings();
         settings[message.key] = !settings[message.key];
-        await chrome.storage.local.set({ settings });
+        await persistSettings(settings);
         await publishSettings(settings).catch(() => {});
         return { settings: publicSettings(settings) };
       });
