@@ -79,7 +79,8 @@ function buildRequest(provider, profile, instruction, text, image) {
       media_type: image.mimeType, data: image.data } });
     return {
       url: origin + "/v1/messages",
-      headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+      headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01",
+        "anthropic-dangerous-direct-browser-access": "true" },
       body: { model, system: instruction, max_tokens: 128, messages: [{ role: "user", content }] }
     };
   }

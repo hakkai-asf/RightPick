@@ -231,6 +231,46 @@ test("preview accepts short provider answers in numeric, quoted, array and fence
   }
 });
 
+test("Claude saved keys survive restart and authenticate both tests and answers from the worker", async () => {
+  const keyStore = new Map();
+  const first = boot({ keyStore });
+  const saved = await first.send({ type: "SAVE_PROVIDER_KEY", provider: "anthropic", apiKey: dummyKey });
+  assert.equal(saved.settings.profiles.anthropic.hasKey, true);
+  const stored = (await first.local.get("settings")).settings;
+  assert.equal(JSON.stringify(stored).includes(dummyKey), false);
+  let reply = "1";
+  const worker = boot({ settings: stored, keyStore, response: () => Response.json({
+    content: [{ type: "text", text: reply }], stop_reason: "end_turn"
+  }) });
+  const model = "claude-haiku-5-5";
+  assert.equal((await worker.send({ type: "TEST_KEY", provider: "anthropic", model, apiKey: "" })).ok, true);
+  await worker.send({ type: "SAVE_SETTINGS", slot: { provider: "anthropic", model },
+    preferences: { highlight: true, vision: false, stealth: false } });
+  await worker.send({ type: "START_SOLVER", acceptsDataNotice: true });
+  reply = "0";
+  assert.deepEqual((await worker.send(question, player)).answer.indices, [0]);
+  for (const { url, options } of worker.calls) {
+    assert.equal(url, "https://api.anthropic.com/v1/messages");
+    assert.equal(options.headers["x-api-key"], dummyKey);
+    assert.equal(options.headers["anthropic-dangerous-direct-browser-access"], "true");
+    assert.equal(options.headers["anthropic-version"], "2023-06-01");
+    assert.equal(JSON.parse(options.body).model, model);
+  }
+});
+
+test("Claude permissions and organization policy failures are distinct from bad keys", async () => {
+  const denied = boot({ allowHosts: false });
+  assert.match((await denied.send({ type: "TEST_KEY", provider: "anthropic",
+    model: "claude-haiku-5-5", apiKey: dummyKey })).error, /allow access/);
+  assert.equal(denied.calls.length, 0);
+  const blocked = boot({ response: () => Response.json({ error: {
+    type: "authentication_error", message: "CORS requests are not allowed for this Organization " + dummyKey
+  } }, { status: 401 }) });
+  const result = await blocked.send({ type: "TEST_KEY", provider: "anthropic", model: "claude-haiku-5-5", apiKey: dummyKey });
+  assert.match(result.error, /account policy blocks browser/);
+  assert.equal(result.error.includes(dummyKey), false);
+});
+
 test("the worker rejects oversized provider replies", async () => {
   const { send } = boot({ settings: { apiKey: dummyKey },
     response: () => new Response("A".repeat(256 * 1024 + 1)) });

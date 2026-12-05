@@ -12,11 +12,23 @@ Download and extract the [latest source ZIP](https://github.com/hakkai-asf/Right
 
 | Platform | From the extracted ZIP | Default extension folder |
 | --- | --- | --- |
-| Windows | Double-click **install.cmd** | `%LOCALAPPDATA%\RightPick\extension` |
+| Windows | Double-click **install.cmd** | `Desktop\RightPick` (uses your actual Desktop, including OneDrive) |
 | macOS | Open Terminal in the extracted folder and run `sh install.sh` | `~/Library/Application Support/RightPick/extension` |
-| Linux | Open a terminal in the extracted folder and run `sh install.sh` | `${XDG_DATA_HOME:-$HOME/.local/share}/RightPick/extension` |
+| Linux | Open a terminal in the extracted folder and run `sh install.sh` | `Desktop/RightPick` (uses your configured Desktop location) |
 
-**Windows PowerShell**
+**Windows PowerShell — no Git required**
+
+Paste these lines into PowerShell. They download the current source, extract it, and prepare `RightPick` on your Desktop.
+
+```powershell
+$rightpickTemp = Join-Path ([IO.Path]::GetTempPath()) ('RightPick-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $rightpickTemp -ErrorAction Stop | Out-Null
+Invoke-WebRequest 'https://github.com/hakkai-asf/RightPick/archive/refs/heads/main.zip' -OutFile "$rightpickTemp\source.zip" -ErrorAction Stop
+Expand-Archive -LiteralPath "$rightpickTemp\source.zip" -DestinationPath $rightpickTemp -ErrorAction Stop
+& "$rightpickTemp\RightPick-main\install.cmd"
+```
+
+**Windows with Git**
 
 ```powershell
 git clone https://github.com/hakkai-asf/RightPick.git
@@ -24,13 +36,26 @@ cd RightPick
 .\install.cmd
 ```
 
-**macOS or Linux**
+**Linux — no Git required**
+
+Requires `curl` and `unzip` (install them using your distribution's package manager if missing).
+
+```sh
+rightpick_tmp=$(mktemp -d) &&
+curl -fL https://github.com/hakkai-asf/RightPick/archive/refs/heads/main.zip -o "$rightpick_tmp/source.zip" &&
+unzip -q "$rightpick_tmp/source.zip" -d "$rightpick_tmp" &&
+sh "$rightpick_tmp/RightPick-main/install.sh"
+```
+
+**macOS or Linux with Git**
 
 ```sh
 git clone https://github.com/hakkai-asf/RightPick.git && sh RightPick/install.sh
 ```
 
 Pass `brave` or `chrome` to select a browser, or use `--no-launch` to prepare the folder and open the browser yourself. On Linux, the Chrome option also looks for Chromium. For a manual install on any supported desktop, use the extracted folder that contains `manifest.json` and skip the launcher.
+
+These commands copy the extension files and open browser settings. Complete **Load unpacked** below to enable it. Keep the Desktop folder in place afterward. Repeating the no-Git commands updates the managed folder without a clone-name conflict. For a previous installation in AppData or `.local/share`, set `RIGHTPICK_INSTALL_DIR` to that original folder before running the launcher to update it in place and preserve the loaded path.
 
 ### Load in the browser
 
@@ -58,6 +83,8 @@ To uninstall, select **Remove** on RightPick's extension card. You can then dele
 | `Alt+S` | Hide or show the status pill and answer highlights. |
 
 Provider key portals: [Google AI Studio](https://aistudio.google.com/apikey) · [OpenAI](https://platform.openai.com/api-keys) · [Anthropic](https://platform.claude.com/) · [OpenRouter](https://openrouter.ai/keys)
+
+For Claude, choose **Anthropic** and use a Claude Platform API key with API credits. **Test key** requests browser access to `api.anthropic.com`. Some Anthropic organizations block browser requests even with a valid key; RightPick reports that restriction separately from an invalid key. [Claude API authentication](https://platform.claude.com/docs/en/manage-claude/authentication)
 
 ### Screenshots
 

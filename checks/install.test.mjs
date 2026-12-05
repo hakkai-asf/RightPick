@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync
+  chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,11 +12,11 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const windows = process.platform === "win32";
 const files = readFileSync(join(root, "scripts", "extension-files.txt"), "utf8").trim().split(/\r?\n/);
 
-function runInstaller(target) {
+function runInstaller(target, environment = {}) {
   const result = spawnSync(windows ? "cmd.exe" : "sh",
     windows ? ["/d", "/c", "install.cmd", "--no-launch"] : ["./install.sh", "--no-launch"], {
       cwd: root,
-      env: { ...process.env, RIGHTPICK_INSTALL_DIR: target },
+      env: { ...process.env, RIGHTPICK_INSTALL_DIR: target || "", ...environment },
       encoding: "utf8",
       timeout: 30000
     });
@@ -66,4 +66,25 @@ test("launcher leaves an unmanaged or linked directory alone", t => {
   symlinkSync(actual, linked, windows ? "junction" : "dir");
   assert.notEqual(runInstaller(linked).status, 0);
   assert.equal(existsSync(join(actual, "manifest.json")), false);
+});
+
+test("Linux default installation uses the configured Desktop, including spaces and a disabled Desktop", {
+  skip: process.platform !== "linux"
+}, t => {
+  const folder = scratch(t);
+  const bin = join(folder, "bin");
+  const home = join(folder, "home");
+  mkdirSync(bin);
+  mkdirSync(home);
+  const xdg = join(bin, "xdg-user-dir");
+  writeFileSync(xdg, '#!/bin/sh\nprintf "%s\\n" "$TEST_DESKTOP"\n');
+  chmodSync(xdg, 0o755);
+  for (const desktop of [join(home, "Localized Desktop"), home]) {
+    const result = runInstaller(undefined, { HOME: home, PATH: bin + ":" + process.env.PATH, TEST_DESKTOP: desktop });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const target = join(desktop === home ? join(home, "Desktop") : desktop, "RightPick");
+    for (const file of files) {
+      assert.deepEqual(readFileSync(join(target, file)), readFileSync(join(root, file)), file);
+    }
+  }
 });

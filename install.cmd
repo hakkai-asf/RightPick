@@ -2,7 +2,10 @@
 setlocal EnableExtensions DisableDelayedExpansion
 set "source=%~dp0"
 set "list=%source%scripts\extension-files.txt"
-set "target=%LOCALAPPDATA%\RightPick\extension"
+set "desktop="
+for /f "usebackq delims=" %%D in (`powershell.exe -NoProfile -Command "[Environment]::GetFolderPath('DesktopDirectory')"`) do set "desktop=%%D"
+if not defined desktop if defined USERPROFILE set "desktop=%USERPROFILE%\Desktop"
+set "target=%desktop%\RightPick"
 if defined RIGHTPICK_INSTALL_DIR set "target=%RIGHTPICK_INSTALL_DIR%"
 set "requested=%~1"
 set "browser="
@@ -14,8 +17,8 @@ if /i "%requested%"=="--no-launch" goto prepare
 if not "%requested%"=="" if /i not "%requested%"=="brave" if /i not "%requested%"=="chrome" goto usage
 
 :prepare
-if not defined LOCALAPPDATA if not defined RIGHTPICK_INSTALL_DIR (
-  echo Could not find the local application data directory. 1>&2
+if not defined desktop if not defined RIGHTPICK_INSTALL_DIR (
+  echo Could not find the Desktop directory. 1>&2
   exit /b 1
 )
 if not exist "%list%" (

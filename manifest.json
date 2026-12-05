@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "RightPick: Kahoot AI Answer Assistant",
   "short_name": "RightPick",
-  "version": "2.10.6",
+  "version": "2.10.7",
   "description": "By Harry Lagto. Get AI answer suggestions for Kahoot with live status, answer highlights, and up to three saved models.",
   "minimum_chrome_version": "127",
   "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" },

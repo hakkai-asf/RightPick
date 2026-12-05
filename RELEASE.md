@@ -2,6 +2,12 @@
 
 The source is published under the [MIT license](LICENSE) for unpacked installation. RightPick is independent of Kahoot and is not listed on the Chrome Web Store.
 
+## 2.10.7
+
+- Sends Claude's required browser-access header for key tests and answers, and distinguishes account-policy restrictions from invalid keys.
+- Windows and Linux installers place the extension in a visible Desktop/RightPick folder, respecting redirected and localized Desktops. Existing explicit install paths still work.
+- Adds Windows and Linux terminal instructions that download and extract the source without Git. Browser confirmation through Load unpacked is required.
+
 ## 2.10.6
 
 - Analyzes the question-only screen separately, then carries the prediction through the transition to the choices. A clear local match highlights the answer without another provider request. If the prediction is missing or ambiguous, the assistant can use the visible choices.

@@ -20,7 +20,19 @@ if [ -n "${RIGHTPICK_INSTALL_DIR:-}" ]; then
 else
   case "$os" in
     Darwin) target="$HOME/Library/Application Support/RightPick/extension" ;;
-    Linux) target="${XDG_DATA_HOME:-$HOME/.local/share}/RightPick/extension" ;;
+    Linux)
+      desktop=''
+      if command -v xdg-user-dir >/dev/null 2>&1; then
+        desktop=$(xdg-user-dir DESKTOP 2>/dev/null || true)
+      fi
+      # A disabled Desktop resolves to HOME. Never install directly into HOME.
+      desktop=${desktop%/}
+      case "$desktop" in
+        /*) [ "$desktop" != "$HOME" ] || desktop="$HOME/Desktop" ;;
+        *) desktop="$HOME/Desktop" ;;
+      esac
+      target="$desktop/RightPick"
+      ;;
     *) printf '%s\n' 'Use install.cmd on Windows, or load the folder manually.' >&2; exit 1 ;;
   esac
 fi

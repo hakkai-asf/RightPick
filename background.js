@@ -503,6 +503,15 @@ async function generate(provider, profile, instruction, text, image, parentSigna
       body: JSON.stringify(request.body)
     });
     if (!response.ok) {
+      if (provider === "anthropic" && response.status === 401) {
+        // Classify this documented restriction without displaying provider response text.
+        const failure = await readProviderJson(response, name).catch(() => null);
+        if (failure?.error?.type === "authentication_error" && typeof failure.error.message === "string" &&
+            failure.error.message?.startsWith("CORS requests are not allowed for this Organization")) {
+          throw new Error("Anthropic account policy blocks browser API requests. Use an account or workspace that permits browser access.");
+        }
+        throw providerFailure(name, response.status);
+      }
       if (response.body) void response.body.cancel().catch(() => {});
       throw providerFailure(name, response.status);
     }
