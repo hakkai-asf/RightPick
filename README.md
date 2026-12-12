@@ -8,6 +8,8 @@ RightPick uses an AI provider you choose to suggest answers for visible Kahoot p
 
 ## Install
 
+Download the tested offline bundle from [GitHub Releases](https://github.com/hakkai-asf/RightPick/releases/latest), extract it, and follow the platform instructions below. Releases include launchers and a SHA-256 checksum. The source ZIP remains available for development.
+
 Download and extract the [latest source ZIP](https://github.com/hakkai-asf/RightPick/archive/refs/heads/main.zip), or clone the project with Git. The launchers prepare a stable folder in your user account without administrator access. A current desktop Chrome or Brave is required. Android and iOS browsers do not run this desktop extension.
 
 | Platform | From the extracted ZIP | Default extension folder |
@@ -93,7 +95,7 @@ Open **Settings → Your materials**, allow passage analysis, then attach your n
 - RightPick stores extracted text only in this browser profile, without cloud file uploads or sync. Limits are 20 files, 350 KB of extracted text per file, and 2 MB total. Adding the same filename replaces its earlier version. Remove one file or all materials in Settings.
 - For each question, RightPick ranks local passages using question terms, then sends up to ten relevant passages to your selected AI. Materials are its primary source, even if a course uses a convention different from general knowledge. It accepts a material-based result only when the response includes a supporting quote that exists in the selected passage. This checks the quote's existence, not whether the model's interpretation is correct. Retrieval is bounded and may miss synonyms or indirect references.
 - If no relevant passages exist, or the model cannot support its answer from the passages, it uses the selected provider's web-search tool. With no attachments it starts with web search. Private reference passages are omitted from web-search requests. The question, choices and any enabled question image still go to the provider.
-- The status identifies **your materials** or **web**. Open the RightPick dashboard to inspect supporting quotes and filenames or web links. A model/account without working web-search support reports an error rather than treating model memory as a searched answer. Key tests do not test web-search availability.
+- The status identifies **your materials**, **web**, or **AI knowledge (unverified)**. Open the dashboard to inspect quotes or web links. If the selected model cannot search or search returns no sources, RightPick can provide a clearly labeled knowledge answer. It never labels that result as web-verified. Claude key tests check authentication and model access without generating an answer; they do not prove API billing or web-search availability.
 
 Web search may add provider charges and latency. Source lookup still starts during the question preview. The update requires accepting the refreshed data notice before starting again. This uses your external AI provider to analyze relevant excerpts; it is not offline AI. Provider retention rules apply to those excerpts.
 

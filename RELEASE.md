@@ -2,6 +2,13 @@
 
 The source is published under the [MIT license](LICENSE) for unpacked installation. RightPick is independent of Kahoot and is not listed on the Chrome Web Store.
 
+## 2.11.1
+
+- Adds downloadable GitHub Releases with offline installer ZIPs, versioned notes and SHA-256 checksums. Tagged releases publish only after Windows, Linux and macOS checks succeed.
+- Fixes Claude's default model spending a tiny response budget on thinking, and validates Claude keys through model access instead of a generated test digit. Distinguishes invalid credentials, API billing and browser-policy errors.
+- Shares transient web research between question previews and choices when the question does not depend on the options. Maps exact labels, structured answers and citation-marked responses locally before requesting further inference.
+- Retries a temporary provider failure once while the same question remains visible. Authentication and billing errors do not trigger automatic retries. When web search supplies no evidence or the model does not support search, any successful knowledge answer is explicitly labeled unverified.
+
 ## 2.11.0
 
 - Adds a local study-materials library to toolbar and embedded Settings. Imports UTF-8 TXT, Markdown, CSV, JSON and HTML with file-size limits, replacement, removal and explicit passage-sharing consent.

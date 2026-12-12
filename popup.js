@@ -399,8 +399,11 @@ $("testKey").addEventListener("click", async () => {
       if (inline && providerId === provider) $("providerAccess").hidden = false;
       throw error;
     }
-    const { latency } = await send(inline ? "TEST_INLINE_KEY" : "TEST_KEY", { provider: providerId, apiKey, model });
-    if (version === connectionVersion) show(keyStatus, "Connected · " + latency + " ms", "success");
+    const { latency, details } = await send(inline ? "TEST_INLINE_KEY" : "TEST_KEY", { provider: providerId, apiKey, model });
+    if (version === connectionVersion) {
+      show(keyStatus, "Connected · " + latency + " ms", "success");
+      keyStatus.title = details || "Provider connection verified";
+    }
   } catch (error) {
     if (version === connectionVersion) show(keyStatus, error.message, "error");
   } finally {

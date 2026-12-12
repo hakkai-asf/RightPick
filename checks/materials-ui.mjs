@@ -29,6 +29,9 @@ const server = createServer(async (req, res) => {
   if (req.url.startsWith("/popup.html")) {
     res.setHeader("Content-Type", "text/html");
     res.end(html.replace('<script src="popup.js" defer></script>', '<script>' + mock + '</script><script src="popup.js" defer></script>'));
+  } else if (req.url === "/gameblock") {
+    res.setHeader("Content-Type", "text/html");
+    res.end("<!doctype html><html><head><title>Fixture</title></head><body></body></html>");
   } else if (["/popup.js", "/popup.css"].includes(req.url)) {
     res.setHeader("Content-Type", req.url.endsWith("css") ? "text/css" : "application/javascript");
     res.end(await read(req.url.slice(1)));
@@ -94,6 +97,36 @@ try {
   await evaluate('document.getElementById("clearMaterials").click(); document.getElementById("clearMaterials").click()');
   assert.equal(await evaluate('fixtureLibrary.files.length'), 0);
   console.log("Real Chrome popup passed consent, HTML extraction, inert resources, list rendering and removal checks.");
+  await cdp("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/gameblock` });
+  await evaluate(`new Promise(resolve=>setTimeout(resolve,100))`);
+  await evaluate(`(() => {
+    document.body.innerHTML='<main><h1 data-functional-selector="block-title">1. Which planet is red?</h1><button data-functional-selector="answer-0">Mars</button><button data-functional-selector="answer-1">Earth</button></main>';
+    window.contentCalls=0; window.contentMode='temporary'; window.answerClicks=0;
+    document.querySelector('main').addEventListener('click',()=>window.answerClicks++);
+    window.chrome={runtime:{id:'fixture',getManifest:()=>({version:'fixture'}),getURL:p=>'http://127.0.0.1:${server.address().port}/'+p,
+      onMessage:{addListener(){}},sendMessage(message,callback){
+        let response={ok:true};
+        if(message.type==='GET_SETTINGS')response.settings={enabled:true,hasKey:true,highlight:true,vision:false,stealth:false,provider:'gemini',model:'test',savedModels:[{provider:'gemini',model:'test'}]};
+        if(message.type==='SOLVE_QUESTION'){
+          contentCalls++;
+          response=contentMode==='auth'?{ok:false,error:'Anthropic rejected this credential.'}:
+            contentCalls===1?{ok:false,error:'Temporary service failure',retryable:true}:
+            {ok:true,answer:{indices:[0]},latency:20,epoch:0,source:{kind:'web',items:[{title:'Source',url:'https://example.com'}]}};
+        }
+        queueMicrotask(()=>callback(response));
+      }}};
+  })()`);
+  await evaluate(await read("content.js"));
+  for (let i=0;i<80 && !(await evaluate('document.querySelector("[data-functional-selector=answer-0]").style.outlineWidth === "5px"'));i++) {
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.equal(await evaluate('window.contentCalls'),2,"temporary failures should retry once");
+  assert.equal(await evaluate('document.querySelector("[data-functional-selector=answer-0]").style.outlineWidth'),"5px");
+  assert.equal(await evaluate('window.answerClicks'),0);
+  await evaluate(`window.contentCalls=0;window.contentMode='auth';document.querySelector('h1').textContent='2. Which planet is blue?'`);
+  await new Promise(resolve=>setTimeout(resolve,1300));
+  assert.equal(await evaluate('window.contentCalls'),1,"authentication failures must not be retried");
+  console.log("Real Chrome question flow recovered after a transient error without clicking, and did not retry invalid credentials.");
   void cdp("Browser.close").catch(() => {});
 } finally {
   socket?.close();

@@ -243,7 +243,7 @@ test("Claude saved keys survive restart and authenticate both tests and answers 
   const stored = (await first.local.get("settings")).settings;
   assert.equal(JSON.stringify(stored).includes(dummyKey), false);
   let reply = "1";
-  const worker = boot({ settings: stored, keyStore, response: () => Response.json({
+  const worker = boot({ settings: stored, keyStore, response: (url, options) => options.method === "GET" ? Response.json({ id: "claude-haiku-5-5" }) : Response.json({
     content: [{ type: "text", text: reply, citations: [{ url: "https://example.com/planets", title: "Planets" }] }], stop_reason: "end_turn"
   }) });
   const model = "claude-haiku-5-5";
@@ -254,18 +254,18 @@ test("Claude saved keys survive restart and authenticate both tests and answers 
   reply = "0";
   assert.deepEqual((await worker.send(question, player)).answer.indices, [0]);
   for (const { url, options } of worker.calls) {
-    assert.equal(url, "https://api.anthropic.com/v1/messages");
+    assert.ok(url.startsWith("https://api.anthropic.com/v1/"));
     assert.equal(options.headers["x-api-key"], dummyKey);
     assert.equal(options.headers["anthropic-dangerous-direct-browser-access"], "true");
     assert.equal(options.headers["anthropic-version"], "2023-06-01");
-    assert.equal(JSON.parse(options.body).model, model);
+    if (options.method === "POST") assert.equal(JSON.parse(options.body).model, model);
   }
 });
 
 test("Claude permissions and organization policy failures are distinct from bad keys", async () => {
   const denied = boot({ allowHosts: false });
   assert.match((await denied.send({ type: "TEST_KEY", provider: "anthropic",
-    model: "claude-haiku-5-5", apiKey: dummyKey })).error, /allow access/);
+    model: "claude-haiku-5-5", apiKey: dummyKey })).error, /allow access/i);
   assert.equal(denied.calls.length, 0);
   const blocked = boot({ response: () => Response.json({ error: {
     type: "authentication_error", message: "CORS requests are not allowed for this Organization " + dummyKey
@@ -315,9 +315,9 @@ test("missing or fabricated material evidence triggers web fallback without leak
       const body = JSON.parse(options.body);
       const prompt = JSON.parse(body.contents[0].parts[0].text);
       if (prompt.references) return groundedGemini(localOutput);
-      assert.deepEqual(body.tools, [{ google_search: {} }]);
+      if (body.tools) assert.deepEqual(body.tools, [{ google_search: {} }]);
       assert.equal(options.body.includes(studyFile.text), false);
-      return groundedGemini("0");
+      return groundedGemini('"Mars"');
     } });
     await worker.send({ type: "ADD_MATERIALS", files: [studyFile], acceptsExcerpts: true });
     const result = await worker.send(question, player);
@@ -328,13 +328,14 @@ test("missing or fabricated material evidence triggers web fallback without leak
   }
 });
 
-test("no attachments uses web search, never presents an ungrounded answer as searched", async () => {
+test("no attachments uses web search and labels the knowledge fallback honestly when sources are absent", async () => {
   const worker = boot({ settings: running, response: () => Response.json({
     candidates: [{ finishReason: "STOP", content: { parts: [{ text: "0" }] } }]
   }) });
   const result = await worker.send(question, player);
-  assert.equal(result.ok, false);
-  assert.match(result.error, /no verifiable sources/);
+  assert.equal(result.ok, true);
+  assert.equal(result.source.kind, "model");
+  assert.match(result.source.note, /no verifiable sources/);
   assert.deepEqual(JSON.parse(worker.calls[0].options.body).tools, [{ google_search: {} }]);
 });
 
@@ -435,4 +436,54 @@ test("retrieval reaches the end of a large file and invalid quote text cannot pa
   })()`, context);
   assert.equal(output.found, true);
   assert.equal(output.fabricated, null);
+});
+
+test("preview and choices share one web search and exact labels avoid a formatting request", async () => {
+  let finish;
+  let started;
+  const ready = new Promise(resolve=>{started=resolve;});
+  const worker=boot({settings:running,response:()=>{started();return new Promise(resolve=>{finish=resolve;});}});
+  const preview=worker.send({...question,kind:'preview',options:[]},player);
+  await ready;
+  const choices=worker.send(question,player);
+  await new Promise(resolve=>setTimeout(resolve,20));
+  finish(groundedGemini('"Mars"'));
+  const [early,final]=await Promise.all([preview,choices]);
+  assert.equal(early.answer.text,'Mars');
+  assert.deepEqual(final.answer.indices,[0]);
+  assert.equal(worker.calls.length,1);
+});
+
+test("a researched number is mapped as an answer label, never mistaken for an option index",async()=>{
+  const worker=boot({settings:running,response:()=>groundedGemini('0')});
+  const result=await worker.send({...question,question:'What is 3 minus 3?',options:[{index:0,text:'3'},{index:1,text:'0'}]},player);
+  assert.deepEqual(result.answer.indices,[1]);
+  assert.equal(worker.calls.length,1);
+});
+
+test("Claude key tests do not require generation, and billing errors are safe and explicit",async()=>{
+  const worker=boot({response:(url,options)=>{
+    assert.equal(options.method,'GET');
+    assert.match(String(url),/\/v1\/models\/claude-haiku-5-5$/);
+    assert.equal(options.body,undefined);
+    return Response.json({id:'claude-haiku-5-5'});
+  }});
+  assert.equal((await worker.send({type:'TEST_KEY',provider:'anthropic',apiKey:dummyKey,model:'claude-haiku-5-5'})).ok,true);
+  const billing=boot({response:()=>Response.json({error:{message:'Your credit balance is too low '+dummyKey}},{status:400})});
+  const result=await billing.send({type:'TEST_KEY',provider:'anthropic',apiKey:dummyKey,model:'claude-haiku-5-5'});
+  assert.match(result.error,/API credits/);
+  assert.equal(result.error.includes(dummyKey),false);
+});
+
+test("Claude text requests disable default-model thinking, while search preserves tool reasoning",()=>{
+  const context=vm.createContext({URL});
+  vm.runInContext(source('providers.js')+'\n'+source('research.js'),context);
+  const request=vm.runInContext(`buildRequest('anthropic',{apiKey:'test',model:'claude-haiku-5-5'},'Reply','Test')`,context);
+  assert.equal(request.body.thinking.type,'disabled');
+  assert.equal(request.body.output_config.effort,'low');
+  assert.ok(request.body.max_tokens>=2048);
+  context.request=request;
+  vm.runInContext(`enableWebSearch('anthropic',request)`,context);
+  assert.equal(request.body.thinking.type,'adaptive');
+  assert.ok(request.body.max_tokens>=3072);
 });

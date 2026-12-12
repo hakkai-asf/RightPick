@@ -69,10 +69,11 @@
   panelSources.hidden = true;
   function renderSources(source) {
     panelSources.replaceChildren();
-    panelSources.hidden = !source?.items?.length;
+    panelSources.hidden = !source;
     panelSources.open = source?.kind === "web";
     if (panelSources.hidden) return;
-    panelSources.append(ui("summary", "", source.kind === "materials" ? "From your materials" : "Web sources"));
+    panelSources.append(ui("summary", "", source.kind === "materials" ? "From your materials" : source.kind === "model" ? "AI knowledge · not web-verified" : "Web sources"));
+    if (source.note) panelSources.append(ui("p", "", source.note));
     for (const item of source.items) {
       if (source.kind === "materials") {
         panelSources.append(ui("p", "", item.title + " — “" + item.quote + "”"));
@@ -588,7 +589,11 @@
       chrome.runtime.sendMessage({ type, ...data }, response => {
         const error = chrome.runtime.lastError;
         if (error) reject(new Error(error.message));
-        else if (!response?.ok) reject(new Error(response?.error || "Extension service worker did not respond."));
+        else if (!response?.ok) {
+          const failure = new Error(response?.error || "Extension service worker did not respond.");
+          failure.retryable = response?.retryable === true || /timed out|Failed to fetch|network|did not respond/i.test(failure.message);
+          reject(failure);
+        }
         else resolve(response);
       });
     });
@@ -910,6 +915,8 @@
 
   async function solve(round, snapshot, force) {
     round.pending = true;
+    round.attempts = (round.attempts || 0) + 1;
+    round.retryAt = null;
     setStatus("Solving…");
     try {
       const stage = !force && samePrompt(prediction?.prompt, snapshot.prompt) ? prediction : null;
@@ -935,9 +942,14 @@
       }
       renderSources(result.source);
       setStatus((label ? "Suggested answer: " + label : "Suggested answer: " + result.answer.text) +
-        (result.source?.kind === "materials" ? " · your materials" : " · web"), "success");
+        (result.source?.kind === "materials" ? " · your materials" : result.source?.kind === "model" ? " · AI knowledge (unverified)" : " · web"), "success");
     } catch (error) {
-      if (verifyRound(round)) setStatus(error.message, "error");
+      if (verifyRound(round)) {
+        if (error.retryable && round.attempts < 2) {
+          round.retryAt = performance.now() + 600;
+          setStatus("Temporary provider error · retrying…");
+        } else setStatus(error.message, "error");
+      }
     } finally {
       round.pending = false;
     }
@@ -989,7 +1001,7 @@
         pending: false, submitted: false, answer: null };
     } else if (current.pending || !force) {
       if (current.answer) paintAnswer(snapshot, current.answer);
-      return;
+      if (current.pending || current.answer || !current.retryAt || performance.now() < current.retryAt) return;
     }
     void solve(current, snapshot, force);
   }

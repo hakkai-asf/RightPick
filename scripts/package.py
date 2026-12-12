@@ -13,8 +13,11 @@ UNPACKED_DOCS = {"README.md", "PRIVACY.md", "RELEASE.md"}
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--store", action="store_true", help="Omit unpacked-install documentation from the ZIP.")
+    parser.add_argument("--installers", action="store_true", help="Include offline Windows/macOS/Linux launchers.")
     parser.add_argument("destination", type=Path, nargs="?")
     args = parser.parse_args()
+    if args.store and args.installers:
+        parser.error("Installer files cannot be included in a Store build")
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     if manifest["manifest_version"] != 3:
         parser.error("Expected a Manifest V3 extension")
@@ -40,12 +43,16 @@ def main():
             contents[f"docs/images/{name}"] = (image_directory / name).read_bytes()
         for name in ("distribution.md", "permissions.md"):
             contents[f"docs/{name}"] = (ROOT / "docs" / name).read_bytes().replace(b"\r\n", b"\n")
+    if args.installers:
+        for name in ("install.cmd", "install.sh", "scripts/extension-files.txt"):
+            data = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
+            contents[name] = data.replace(b"\n", b"\r\n") if name.endswith(".cmd") else data
 
     with ZipFile(output, "w") as archive:
         for name, data in sorted(contents.items()):
             info = ZipInfo(name)
             info.create_system = 3
-            info.external_attr = 0o100644 << 16
+            info.external_attr = (0o100755 if name == "install.sh" else 0o100644) << 16
             archive.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
 
     with ZipFile(output) as archive:

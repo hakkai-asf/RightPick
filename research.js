@@ -11,11 +11,38 @@ function enableWebSearch(provider, request) {
     body.max_output_tokens = 1800;
   } else if (provider === "anthropic") {
     body.tools = [{ type: "web_search_20250305", name: "web_search", max_uses: 2, allowed_callers: ["direct"] }];
-    body.max_tokens = 1800;
+    body.max_tokens = 3072;
+    // Search needs tool use: retain a small thinking budget rather than the text-only fast path.
+    if (body.model === "claude-haiku-5-5") body.thinking = { type: "adaptive" };
   } else {
     body.tools = [{ type: "openrouter:web_search", parameters: { max_results: 3 } }];
     body.max_tokens = 1800;
   }
+}
+
+function directResearchAnswer(kind, output, options, parse, labelOnly = false) {
+  // Citation markers and code fences should not force another inference request.
+  let clean = output.trim().replace(/^```(?:json|text)?\s*\n?|\n?```$/g, "")
+    .replace(/【[^】]*】|cite[^]*/g, "")
+    .replace(/\[([^\]]*)\]\(https?:\/\/[^\s)]+\)/g, "$1").trim();
+  try {
+    const value = JSON.parse(clean);
+    if (value && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, "answer")) {
+      clean = typeof value.answer === "string" && kind === "choice" ? value.answer : JSON.stringify(value.answer);
+    }
+  } catch { /* Bare answer text is also supported below. */ }
+  if (!(labelOnly && kind === "choice")) {
+    try { const answer = parse(clean); if (answer) return answer; } catch { /* Try an exact label. */ }
+  }
+  if (kind === "choice") {
+    const key = value => value.normalize("NFKC").toLowerCase().replace(/^[a-d][.)]\s+/i, "")
+      .replace(/\s+/g, " ").trim();
+    let label = clean;
+    try { const value = JSON.parse(clean); if (typeof value === "string") label = value; } catch { /* Bare label. */ }
+    const matches = options.filter(option => key(option.text) === key(label));
+    if (matches.length === 1) return { indices: [matches[0].index] };
+  }
+  return null;
 }
 
 function providerSources(provider, data) {

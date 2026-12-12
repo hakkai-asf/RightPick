@@ -81,7 +81,11 @@ function buildRequest(provider, profile, instruction, text, image) {
       url: origin + "/v1/messages",
       headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01",
         "anthropic-dangerous-direct-browser-access": "true" },
-      body: { model, system: instruction, max_tokens: 128, messages: [{ role: "user", content }] }
+      body: { model, system: instruction, max_tokens: 2048,
+        ...(model === "claude-haiku-5-5" && {
+          thinking: { type: "disabled" }, output_config: { effort: "low" }
+        }),
+        messages: [{ role: "user", content }] }
     };
   }
 
