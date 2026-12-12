@@ -184,6 +184,19 @@ test("inline setup tokens are scoped to the authorized document", async () => {
   assert.equal(await send(save, { ...player, id: "another-extension" }), undefined);
 });
 
+test("unavailable auto-submit stays off even with saved preferences or an older settings panel", async () => {
+  const { send } = boot({ settings: { autoClickSingle: true, autoSubmitAvailable: true } });
+  const initial = await send({ type: "GET_SETTINGS" }, player);
+  assert.equal(initial.settings.autoSubmitAvailable, false);
+  assert.equal(initial.settings.autoClickSingle, false);
+  const result = await send({ type: "SAVE_PANEL_PREFERENCES", preferences: {
+    highlight: true, vision: false, stealth: false, autoClickSingle: true
+  } }, player);
+  assert.equal(result.ok, true);
+  assert.equal(result.settings.autoClickSingle, false);
+  assert.equal(result.settings.highlight, true);
+});
+
 test("model settings and optional-host denial do not overwrite existing credentials", async () => {
   const { send, calls } = boot({ allowHosts: false });
   await send({ type: "SAVE_PROVIDER_KEY", provider: "openai", apiKey: dummyKey });
@@ -309,6 +322,61 @@ test("materials take priority, cite a real quote, stay local across restart and 
   assert.equal((await worker.send({ type: "GET_MATERIALS" }, player)).ok, false);
 });
 
+test("material consent persists across restart and disables passage transmission", async () => {
+  const first = boot();
+  await first.send({ type: "ADD_MATERIALS", files: [studyFile], acceptsExcerpts: true });
+  const off = await first.send({ type: "SET_MATERIAL_CONSENT", acceptsExcerpts: false });
+  assert.equal(off.library.acceptsExcerpts, false);
+  const stored = (await first.local.get("materials")).materials;
+  const restarted = boot({ settings: running, materials: stored, response: (url, options) => {
+    assert.equal(options.body.includes(studyFile.text), false);
+    return groundedGemini('"Mars"');
+  } });
+  assert.equal((await restarted.send({ type: "GET_MATERIALS" })).library.acceptsExcerpts, false);
+  assert.equal((await restarted.send(question, player)).ok, true);
+  assert.equal((await restarted.send({ type: "SET_MATERIAL_CONSENT", acceptsExcerpts: true })).library.acceptsExcerpts, true);
+  assert.equal((await restarted.send({ type: "GET_MATERIALS" })).library.acceptsExcerpts, true);
+});
+
+test("preview preparation reuses the question image without calling the AI", async () => {
+  const imageUrl = "https://images-cdn.kahoot.it/sample.png";
+  const worker = boot({ settings: { ...running, vision: true }, response: (url, options) => {
+    if (String(url) === imageUrl) return new Response(new Uint8Array([1, 2, 3]), {
+      headers: { "content-type": "image/png" }
+    });
+    const body = JSON.parse(options.body);
+    assert.equal(body.contents[0].parts[1].inlineData.data, "AQID");
+    return groundedGemini('{"answer":0}');
+  } });
+  const prepared = await worker.send({ type: "PREPARE_QUESTION", question: question.question, imageUrl }, player);
+  assert.equal(prepared.ok, true);
+  assert.deepEqual(worker.calls.map(call => call.url), [imageUrl]);
+  const result = await worker.send({ ...question, imageUrl }, player);
+  assert.deepEqual(result.answer.indices, [0]);
+  assert.equal(worker.calls.length, 2);
+});
+
+test("exact sourced answers are reused and rebuilt after updating materials or requesting a fresh answer", async () => {
+  const worker = boot({ settings: running, response: (url, options) => {
+    const { references } = JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
+    const answer = references[0].text.endsWith("Earth.") ? 1 : 0;
+    return groundedGemini(JSON.stringify({ answer,
+      evidence: [{ id: references[0].id, quote: references[0].text }] }));
+  } });
+  const add = text => worker.send({ type: "ADD_MATERIALS", files: [{ name: "planets.md", text }], acceptsExcerpts: true });
+  await add("The red planet is Earth.");
+  const [first, concurrent] = await Promise.all([worker.send(question, player), worker.send(question, player)]);
+  assert.deepEqual(first.answer.indices, [1]);
+  assert.deepEqual(concurrent.answer.indices, [1]);
+  assert.deepEqual((await worker.send(question, player)).answer.indices, [1]);
+  assert.equal(worker.calls.length, 1);
+  assert.deepEqual((await worker.send({ ...question, fresh: true }, player)).answer.indices, [1]);
+  assert.equal(worker.calls.length, 2);
+  await add("The red planet is Mars.");
+  assert.deepEqual((await worker.send(question, player)).answer.indices, [0]);
+  assert.equal(worker.calls.length, 3);
+});
+
 test("missing or fabricated material evidence triggers web fallback without leaking reference text", async () => {
   for (const localOutput of ["null", JSON.stringify({ answer: 1, evidence: [{ id: "invented", quote: "made up quote" }] })]) {
     const worker = boot({ settings: running, response: (url, options) => {
@@ -330,13 +398,69 @@ test("missing or fabricated material evidence triggers web fallback without leak
 
 test("no attachments uses web search and labels the knowledge fallback honestly when sources are absent", async () => {
   const worker = boot({ settings: running, response: () => Response.json({
-    candidates: [{ finishReason: "STOP", content: { parts: [{ text: "0" }] } }]
+    candidates: [{ finishReason: "STOP", content: { parts: [{ text: '{"answer":0}' }] } }]
   }) });
   const result = await worker.send(question, player);
   assert.equal(result.ok, true);
   assert.equal(result.source.kind, "model");
+  assert.equal(worker.calls.length, 1);
   assert.match(result.source.note, /no verifiable sources/);
   assert.deepEqual(JSON.parse(worker.calls[0].options.body).tools, [{ google_search: {} }]);
+});
+
+test("a blocked web search falls back once and skips further search during the pause", async () => {
+  for (const metric of ["SearchGroundingRequestsPerDay", null]) {
+    const worker = boot({ settings: running, response: (url, options) => {
+      const body = JSON.parse(options.body);
+      if (!body.tools) return groundedGemini("0");
+      const details = metric ? [{ violations: [{ quotaId: metric }] }] : [];
+      return Response.json({ error: { message: "Resource exhausted", details } }, { status: 429 });
+    } });
+    const result = await worker.send(question, player);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.answer.indices, [0]);
+    assert.equal(result.source.kind, "model");
+    assert.match(result.source.note, /web search is limited/);
+    await worker.send({ ...question, question: "What color is Mars?" }, player);
+    assert.deepEqual(worker.calls.map(call => Boolean(JSON.parse(call.options.body).tools)), [true, false, false]);
+  }
+});
+
+test("a generation quota is reported and its retry window prevents more requests", async () => {
+  for (const quotaId of ["GenerateRequestsPerDayPerProjectPerModel-FreeTier", "GenerateContentInputTokensPerModelPerMinute-FreeTier"]) {
+    const worker = boot({ settings: running, response: () => Response.json({
+      error: { message: "Private provider text", details: [{ violations: [{ quotaId }] }, { retryDelay: "25s" }] }
+    }, { status: 429 }) });
+    const result = await worker.send(question, player);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /requests per day|input tokens per minute/i);
+    assert.doesNotMatch(result.error, /Private provider text/);
+    assert.equal((await worker.send({ ...question, fresh: true }, player)).ok, false);
+    assert.equal(worker.calls.length, 1, "a generation quota must block both retries and search fallback");
+  }
+});
+
+test("an ambiguous 429 on both web and regular requests is cooled down", async () => {
+  const worker = boot({ settings: running, response: () => Response.json({
+    error: { message: "Resource exhausted" }
+  }, { status: 429 }) });
+  const result = await worker.send(question, player);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /HTTP 429/);
+  assert.equal((await worker.send({ ...question, question: "What color is Mars?" }, player)).ok, false);
+  assert.deepEqual(worker.calls.map(call => Boolean(JSON.parse(call.options.body).tools)), [true, false]);
+});
+
+test("an abstention is never matched to a choice named Null", async () => {
+  const worker = boot({ settings: running, response: (url, options) => {
+    const { tools } = JSON.parse(options.body);
+    return groundedGemini(tools ? '{"answer":null}' : 'null');
+  } });
+  const result = await worker.send({
+    ...question, options: [{ index: 0, text: "Null" }, { index: 1, text: "Undefined" }]
+  }, player);
+  assert.equal(result.ok, true);
+  assert.equal(result.answer, null);
 });
 
 test("material mutations require consent, enforce size limits, replace names atomically and remove data", async () => {
@@ -438,22 +562,78 @@ test("retrieval reaches the end of a large file and invalid quote text cannot pa
   assert.equal(output.fabricated, null);
 });
 
-test("preview and choices share one web search and exact labels avoid a formatting request", async () => {
-  let finish;
-  let started;
-  const ready = new Promise(resolve=>{started=resolve;});
-  const worker=boot({settings:running,response:()=>{started();return new Promise(resolve=>{finish=resolve;});}});
-  const preview=worker.send({...question,kind:'preview',options:[]},player);
-  await ready;
-  const choices=worker.send(question,player);
-  await new Promise(resolve=>setTimeout(resolve,20));
-  finish(groundedGemini('"Mars"'));
-  const [early,final]=await Promise.all([preview,choices]);
-  assert.equal(early.answer.text,'Mars');
-  assert.deepEqual(final.answer.indices,[0]);
-  assert.equal(worker.calls.length,1);
+test("choices are grounded and resolved in one web request", async () => {
+  const worker = boot({ settings: running, response: (url, options) => {
+    const body = JSON.parse(options.body);
+    assert.deepEqual(body.tools, [{ google_search: {} }]);
+    assert.deepEqual(JSON.parse(body.contents[0].parts[0].text).options, question.options);
+    return groundedGemini('{"answer":0}');
+  } });
+  const result = await worker.send(question, player);
+  assert.deepEqual(result.answer.indices, [0]);
+  assert.equal(result.source.kind, "web");
+  assert.equal(worker.calls.length, 1);
 });
 
+test("document lookup sends only the highest scoring short passages", async () => {
+  const worker = boot({ settings: running, response: (url, options) => {
+    const body = JSON.parse(options.body);
+    const { references } = JSON.parse(body.contents[0].parts[0].text);
+    assert.equal(references.length, 3);
+    assert.ok(references.reduce((sum, passage) => sum + passage.text.length, 0) <= 3000);
+    assert.equal(references[0].name, studyFile.name);
+    return groundedGemini(JSON.stringify({ answer: 1,
+      evidence: [{ id: references[0].id, quote: "In this course the red planet is Earth." }] }));
+  } });
+  const distractors = Array.from({ length: 8 }, (_, i) =>
+    ({ name: "other-" + i + ".txt", text: "Planet " + i + ". " + "Unrelated material. ".repeat(12) }));
+  assert.equal((await worker.send({ type: "ADD_MATERIALS", files: [studyFile, ...distractors], acceptsExcerpts: true })).ok, true);
+  const result = await worker.send(question, player);
+  assert.deepEqual(result.answer.indices, [1]);
+  assert.equal(result.source.kind, "materials");
+  assert.equal(worker.calls.length, 1);
+});
+
+test("the choice fallback accepts an index or a uniquely matching option label from a formatted reply", async () => {
+  const loginQuestion = {
+    ...question,
+    question: "What should you do with a suspicious login link?",
+    options: [
+      { index: 0, text: "Verify through an official channel" },
+      { index: 1, text: "Click it immediately" },
+      { index: 2, text: "Forward it to everyone" },
+      { index: 3, text: "Enter your password to test it" }
+    ]
+  };
+  for (const [reply, expected] of [
+    ['```json\n{"answer":0}\n```', [0]],
+    ['**Answer: A. Verify through an official channel.**', [0]],
+    ['"Verify through an official channel"', [0]],
+    ['{"answer":7}', null],
+    ['I cannot choose between verifying it and clicking it.', null]
+  ]) {
+    const worker = boot({ settings: running, response: (url, options) => {
+      const body = JSON.parse(options.body);
+      return groundedGemini(body.tools ? '"Check it with an official source"' : reply);
+    } });
+    const result = await worker.send(loginQuestion, player);
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(result.answer?.indices ?? null, expected);
+    assert.equal(worker.calls.length, 2, "malformed output must not add a third call");
+  }
+});
+
+test("a formatted option label that matches two choices is left unanswered", async () => {
+  const worker = boot({ settings: running, response: () => groundedGemini('"Verify through an official channel."') });
+  const result = await worker.send({
+    ...question, options: [
+      { index: 0, text: "Verify through an official channel" },
+      { index: 1, text: "Verify through an official channel." }
+    ]
+  }, player);
+  assert.equal(result.ok, true);
+  assert.equal(result.answer, null);
+});
 test("a researched number is mapped as an answer label, never mistaken for an option index",async()=>{
   const worker=boot({settings:running,response:()=>groundedGemini('0')});
   const result=await worker.send({...question,question:'What is 3 minus 3?',options:[{index:0,text:'3'},{index:1,text:'0'}]},player);

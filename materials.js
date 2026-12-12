@@ -2,9 +2,12 @@
 
 // Plain extracted text only. No document scripts, remote imports or provider file uploads.
 const MATERIAL_LIMITS = Object.freeze({ files: 100, perFile: 5 * 1024 * 1024, total: 50 * 1024 * 1024 });
+const MATERIAL_PASSAGE_SIZE = 1000;
+const MATERIAL_PASSAGE_STRIDE = 750;
+const MATERIAL_PASSAGE_LIMIT = 3;
 const materialBytes = value => new TextEncoder().encode(value).length;
 function materialSummary(library) {
-  return { revision: library.revision, files: library.files.map(({ id, name, text, bytes }) =>
+  return { revision: library.revision, acceptsExcerpts: library.acceptsExcerpts ?? library.files.length > 0, files: library.files.map(({ id, name, text, bytes }) =>
     ({ id, name, bytes: bytes ?? materialBytes(text) })) };
 }
 function materialTokens(text) {
@@ -16,8 +19,8 @@ function materialChunks(files) {
   const chunks = [];
   chunks.postings = new Map();
   for (const file of files) {
-    for (let start = 0, number = 0; start < file.text.length; start += 1400, number++) {
-      const text = file.text.slice(start, start + 1800);
+    for (let start = 0, number = 0; start < file.text.length; start += MATERIAL_PASSAGE_STRIDE, number++) {
+      const text = file.text.slice(start, start + MATERIAL_PASSAGE_SIZE);
       const index = chunks.length;
       chunks.push({ id: file.id + ":" + number, name: file.name, text });
       for (const term of materialTokens(text)) {
@@ -38,7 +41,16 @@ function retrieveMaterials(chunks, question) {
     const weight = Math.log(1 + chunks.length / (1 + matches.length));
     for (const index of matches) scores.set(index, (scores.get(index) || 0) + weight);
   }
-  return [...scores].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([index]) => chunks[index]);
+  const passages = [];
+  const seenText = new Set();
+  for (const [index] of [...scores].sort((a, b) => b[1] - a[1])) {
+    const passage = chunks[index];
+    if (seenText.has(passage.text)) continue;
+    seenText.add(passage.text);
+    passages.push(passage);
+    if (passages.length === MATERIAL_PASSAGE_LIMIT) break;
+  }
+  return passages;
 }
 function supportedMaterialAnswer(output, passages, parse, kind) {
   let result;

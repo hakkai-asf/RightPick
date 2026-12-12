@@ -20,29 +20,37 @@ function enableWebSearch(provider, request) {
   }
 }
 
-function directResearchAnswer(kind, output, options, parse, labelOnly = false) {
-  // Citation markers and code fences should not force another inference request.
+function parseProviderSelection(kind, output, options, parse, allowBareIndex = false) {
+  // Accept formatting wrappers and citations without inferring an answer from prose.
+  const unbold = value => value.replace(/^\*\*([^*]+)\*\*\.?$/, "$1").trim();
   let clean = output.trim().replace(/^```(?:json|text)?\s*\n?|\n?```$/g, "")
     .replace(/【[^】]*】|cite[^]*/g, "")
     .replace(/\[([^\]]*)\]\(https?:\/\/[^\s)]+\)/g, "$1").trim();
+  clean = unbold(unbold(clean)
+    .replace(/^(?:(?:the )?(?:final |correct )?answer\s*:\s*|the correct answer is\s*:?\s+)/i, ""));
+  let explicitIndex = false;
   try {
     const value = JSON.parse(clean);
     if (value && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, "answer")) {
+      if (value.answer === null) return null;
+      explicitIndex = Number.isInteger(value.answer);
       clean = typeof value.answer === "string" && kind === "choice" ? value.answer : JSON.stringify(value.answer);
+      allowBareIndex = true;
     }
-  } catch { /* Bare answer text is also supported below. */ }
-  if (!(labelOnly && kind === "choice")) {
-    try { const answer = parse(clean); if (answer) return answer; } catch { /* Try an exact label. */ }
+  } catch { /* Bare answers are also supported. */ }
+  if (clean === "null") return null;
+  if (kind !== "choice" || explicitIndex) {
+    try { return parse(clean); } catch { return null; }
   }
-  if (kind === "choice") {
-    const key = value => value.normalize("NFKC").toLowerCase().replace(/^[a-d][.)]\s+/i, "")
-      .replace(/\s+/g, " ").trim();
-    let label = clean;
-    try { const value = JSON.parse(clean); if (typeof value === "string") label = value; } catch { /* Bare label. */ }
-    const matches = options.filter(option => key(option.text) === key(label));
-    if (matches.length === 1) return { indices: [matches[0].index] };
-  }
-  return null;
+
+  let label = clean;
+  try { const value = JSON.parse(clean); if (typeof value === "string") label = value; } catch { /* Bare label. */ }
+  const key = value => value.normalize("NFKC").toLowerCase().trim().replace(/^[a-d][.)]\s+/i, "")
+    .replace(/\s+/g, " ").replace(/\.$/, "");
+  const matches = options.filter(option => key(option.text) === key(label));
+  if (matches.length === 1) return { indices: [matches[0].index] };
+  if (matches.length > 1 || !allowBareIndex) return null;
+  try { return parse(label); } catch { return null; }
 }
 
 function providerSources(provider, data) {

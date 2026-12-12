@@ -16,7 +16,7 @@ const overviewModel = $("overviewModel");
 const removeKey = $("removeKey");
 const dataNotice = $("dataNotice");
 const acceptDataNotice = $("acceptDataNotice");
-const switches = ["highlight", "vision", "stealth"];
+const switches = ["autoClickSingle", "highlight", "vision", "stealth"];
 const inline = window.top !== window;
 const startsInSettings = inline || new URLSearchParams(location.search).get("view") === "settings";
 const setupToken = inline ? location.hash.slice(1) : "";
@@ -57,6 +57,7 @@ function materialRequest(type, data = {}) {
 }
 
 function renderMaterials(library) {
+  $("allowMaterialExcerpts").checked = library.acceptsExcerpts === true;
   const total = library.files.reduce((sum, file) => sum + file.bytes, 0);
   $("materialsCount").textContent = library.files.length + "/100 · " + (total / 1048576).toFixed(1) + " MB";
   $("clearMaterials").hidden = !library.files.length;
@@ -78,6 +79,21 @@ function renderMaterials(library) {
 
 let materialBusy = false;
 let materialImporting = false;
+$("allowMaterialExcerpts").addEventListener("change", async event => {
+  const checkbox = event.target;
+  const allowed = checkbox.checked;
+  checkbox.disabled = $("materialFiles").disabled = true;
+  try {
+    const { library } = await materialRequest("SET_MATERIAL_CONSENT", { acceptsExcerpts: allowed });
+    renderMaterials(library);
+    show($("materialStatus"), allowed ? "Passage analysis enabled · materials first" : "Passage analysis disabled · materials remain stored", "success");
+  } catch (error) {
+    checkbox.checked = !allowed;
+    show($("materialStatus"), error.message, "error");
+  } finally {
+    checkbox.disabled = $("materialFiles").disabled = false;
+  }
+});
 async function changeMaterials(type, data) {
   if (materialBusy || materialImporting) return;
   materialBusy = true;
@@ -243,7 +259,10 @@ function renderSettings(settings) {
   needsConsent = settings.needsConsent;
   renderSavedModels(settings.savedModels, { provider, model: profiles[provider].model });
   if (connectionChanged) renderProfile();
-  for (const id of switches) $(id).checked = settings[id];
+  const autoSubmit = $("autoClickSingle");
+  autoSubmit.disabled = settings.autoSubmitAvailable !== true;
+  $("autoClickLabel").textContent = autoSubmit.disabled ? "Auto-submit unavailable" : "Auto-click single-answer questions";
+  for (const id of switches) $(id).checked = !$(id).disabled && settings[id] === true;
   renderPower();
 }
 
@@ -442,12 +461,14 @@ async function saveSetup() {
       renderSavedModels(result.savedModels, { provider: result.provider, model: profiles[result.provider].model });
       renderProfile();
     } else {
-      const preferences = Object.fromEntries(switches.map(id => [id, $(id).checked]));
+      const preferences = Object.fromEntries(switches.filter(id => !$(id).disabled).map(id => [id, $(id).checked]));
       const { settings } = await send("SAVE_SETTINGS", { slot, preferences });
       renderSettings(settings);
     }
     dirty = false;
-    show(feedback, keySaved ? "Key and model saved" : "Model saved", "success");
+    const savedLabel = inline ? "model" : "settings";
+    show(feedback, keySaved ? "Key and " + savedLabel + " saved" :
+      (inline ? "Model saved" : "Settings saved"), "success");
   } catch (error) {
     show(feedback, (keySaved ? "Key saved. " : "") + error.message, "error");
   } finally {

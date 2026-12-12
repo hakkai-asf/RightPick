@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const read = name => readFile(new URL("../" + name, import.meta.url), "utf8");
 const html = await read("popup.html");
 const mock = `
-window.fixtureLibrary={revision:'0',files:[]}; window.fixtureMessages=[];
+window.fixtureLibrary={revision:'0',files:[],acceptsExcerpts:false}; window.fixtureMessages=[];
 window.chrome={runtime:{getURL:path=>location.origin+'/'+path,sendMessage(message,callback){
   fixtureMessages.push(message); let data={ok:true};
   if(message.type==='GET_POPUP')data={...data,
@@ -18,8 +18,9 @@ window.chrome={runtime:{getURL:path=>location.origin+'/'+path,sendMessage(messag
     settings:{provider:'gemini',enabled:false,needsConsent:false,profiles:{gemini:{model:'test-model',hasKey:false}},
     savedModels:[{provider:'gemini',model:'test-model'}]}};
   if(message.type==='GET_TAB_STATUS')data.page={onKahoot:false,status:'Open Kahoot'};
-  if(message.type==='ADD_MATERIALS')fixtureLibrary={revision:'1',files:message.files.map((f,i)=>({id:String(i),name:f.name,bytes:f.text.length}))};
-  if(message.type==='REMOVE_MATERIAL'||message.type==='CLEAR_MATERIALS')fixtureLibrary={revision:'2',files:[]};
+  if(message.type==='SET_MATERIAL_CONSENT')fixtureLibrary={...fixtureLibrary,acceptsExcerpts:message.acceptsExcerpts};
+  if(message.type==='ADD_MATERIALS')fixtureLibrary={revision:'1',acceptsExcerpts:true,files:message.files.map((f,i)=>({id:String(i),name:f.name,bytes:f.text.length}))};
+  if(message.type==='REMOVE_MATERIAL'||message.type==='CLEAR_MATERIALS')fixtureLibrary={revision:'2',files:[],acceptsExcerpts:fixtureLibrary.acceptsExcerpts};
   if(/MATERIAL/.test(message.type))data.library=fixtureLibrary;
   queueMicrotask(()=>callback(data));
 }},storage:{onChanged:{addListener(){}}},permissions:{request:async()=>true}};
@@ -87,7 +88,8 @@ try {
   })()`);
   await attach("<p>Course note: Mars is the red planet.</p>");
   assert.match(await evaluate('document.getElementById("materialStatus").textContent'), /Allow passage/);
-  await evaluate('document.getElementById("allowMaterialExcerpts").checked=true');
+  await evaluate('document.getElementById("allowMaterialExcerpts").click()');
+  assert.equal(await evaluate('fixtureLibrary.acceptsExcerpts'), true);
   await attach('<script>window.importExecuted=true</script><img src="/sentinel"><p>Course note: Mars is the red planet.</p>');
   for (let i = 0; i < 100 && !(await evaluate('fixtureLibrary.files.length')); i++) {
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -140,33 +142,141 @@ try {
   await cdp("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/gameblock` });
   await evaluate(`new Promise(resolve=>setTimeout(resolve,100))`);
   await evaluate(`(() => {
-    document.body.innerHTML='<main><h1 data-functional-selector="block-title">1. Which planet is red?</h1><button data-functional-selector="answer-0">Mars</button><button data-functional-selector="answer-1">Earth</button></main>';
-    window.contentCalls=0; window.contentMode='temporary'; window.answerClicks=0;
+    history.replaceState(null, "", "/getready");
+    document.body.innerHTML='<main><h1 data-functional-selector="question-block-title">1. Which planet is red?</h1></main>';
+    window.contentCalls=0; window.previewCalls=0; window.contentMode='ready'; window.answerClicks=0;
     document.querySelector('main').addEventListener('click',()=>window.answerClicks++);
+    document.querySelector('main').addEventListener('pointerdown',event=>{
+      if (!event.isTrusted) window.outlineAtAutoPress=event.target.style.outlineWidth;
+    });
+    window.gameSettings={enabled:true,hasKey:true,autoSubmitAvailable:false,autoClickSingle:true,highlight:true,vision:false,stealth:false,
+      provider:'gemini',model:'test',savedModels:[{provider:'gemini',model:'test'}]};
     window.chrome={runtime:{id:'fixture',getManifest:()=>({version:'fixture'}),getURL:p=>'http://127.0.0.1:${server.address().port}/'+p,
-      onMessage:{addListener(){}},sendMessage(message,callback){
+      onMessage:{addListener(listener){
+        window.updateGameSettings=patch=>listener({type:'SETTINGS_CHANGED',settings:{...gameSettings,...patch}}, {id:'fixture'});
+        window.readGameStatus=()=>{
+          let status;
+          listener({type:'RIGHTPICK_STATUS',release:'fixture'}, {id:'fixture'},response=>{status=response.status;});
+          return status;
+        };
+      }},sendMessage(message,callback){
         let response={ok:true};
-        if(message.type==='GET_SETTINGS')response.settings={enabled:true,hasKey:true,highlight:true,vision:false,stealth:false,provider:'gemini',model:'test',savedModels:[{provider:'gemini',model:'test'}]};
-        if(message.type==='SOLVE_QUESTION'){
+        if(message.type==='GET_SETTINGS')response.settings=gameSettings;
+        if(message.type==='SOLVE_QUESTION' && message.kind==='preview'){
+          previewCalls++;
+          response={ok:true,answer:{text:contentMode==='ready'?'Mars':'Mercury'},latency:20,epoch:0,
+            source:{kind:'web',items:[{title:'Source',url:'https://example.com'}]}};
+        }
+        if(message.type==='SOLVE_QUESTION' && message.kind!=='preview'){
           contentCalls++;
           response=contentMode==='auth'?{ok:false,error:'Anthropic rejected this credential.'}:
-            contentCalls===1?{ok:false,error:'Temporary service failure',retryable:true}:
+            contentMode==='temporary'&&contentCalls===1?{ok:false,error:'Temporary service failure',retryable:true}:
             {ok:true,answer:{indices:[0]},latency:20,epoch:0,source:{kind:'web',items:[{title:'Source',url:'https://example.com'}]}};
+        }
+        if(message.type==='SOLVE_QUESTION' && contentMode==='deferred') {
+          window.finishAnswer=()=>callback(response);
+          return;
         }
         queueMicrotask(()=>callback(response));
       }}};
   })()`);
   await evaluate(await read("content.js"));
-  for (let i=0;i<80 && !(await evaluate('document.querySelector("[data-functional-selector=answer-0]").style.outlineWidth === "5px"'));i++) {
-    await new Promise(resolve=>setTimeout(resolve,50));
-  }
+  await new Promise(resolve=>setTimeout(resolve,550));
+  assert.equal(await evaluate('window.previewCalls'),1,"the question preview starts one AI request");
+  assert.equal(await evaluate('window.contentCalls'),0,"wait for choices before requesting a selection");
+  const revealChoices = () => evaluate(`history.replaceState(null, "", "/gameblock");
+    document.querySelector('main').insertAdjacentHTML('beforeend',
+      '<button data-functional-selector="answer-0">Mars</button><button data-functional-selector="answer-1">Earth</button>');`);
+  const highlighted = () => evaluate('document.querySelector("[data-functional-selector=answer-0]").style.outlineWidth === "5px"');
+  await revealChoices();
+  for (let i=0;i<80 && !(await highlighted());i++) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(await highlighted(),true,"the preview answer is matched to a unique visible choice");
+  assert.equal(await evaluate('window.contentCalls'),0,"a matched preview should skip the choice-stage AI request");
+  assert.equal(await evaluate('window.answerClicks'),0,"manual mode highlights without auto-submitting, even with a stale opt-in");
+  await evaluate(`window.contentMode='temporary'; history.replaceState(null, "", "/getready");
+    document.querySelectorAll('main button').forEach(button=>button.remove());
+    document.querySelector('h1').textContent='2. Which planet is red?';`);
+  for (let i=0;i<80 && await evaluate('window.previewCalls') < 2;i++) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(await evaluate('window.previewCalls'),2);
+  await revealChoices();
+  for (let i=0;i<80 && !(await highlighted());i++) await new Promise(resolve=>setTimeout(resolve,50));
   assert.equal(await evaluate('window.contentCalls'),2,"temporary failures should retry once");
   assert.equal(await evaluate('document.querySelector("[data-functional-selector=answer-0]").style.outlineWidth'),"5px");
   assert.equal(await evaluate('window.answerClicks'),0);
-  await evaluate(`window.contentCalls=0;window.contentMode='auth';document.querySelector('h1').textContent='2. Which planet is blue?'`);
+  await evaluate(`window.contentCalls=0;window.contentMode='auth';document.querySelector('h1').textContent='3. Which planet is blue?'`);
   await new Promise(resolve=>setTimeout(resolve,1300));
   assert.equal(await evaluate('window.contentCalls'),1,"authentication failures must not be retried");
-  console.log("Real Chrome question flow recovered after a transient error without clicking, and did not retry invalid credentials.");
+  console.log("Real browser matched the preview without a second call, solved after an unmatched preview, and retried only a transient error.");
+  await evaluate(`updateGameSettings({autoSubmitAvailable:true,autoClickSingle:true}); window.contentMode='auto';
+    const box=document.querySelector('[data-functional-selector=answer-0]').getBoundingClientRect();
+    const shield=document.createElement('div'); shield.id='center-shield';
+    Object.assign(shield.style, {position:'fixed',left:(box.x+box.width/2-4)+'px',top:box.y+'px',
+      width:'8px',height:box.height+'px',zIndex:'999'});
+    document.body.append(shield);
+    document.querySelector('h1').textContent='4. Which planet is red?';`);
+  for (let i=0;i<40 && await evaluate('window.answerClicks') === 0;i++) await new Promise(resolve=>setTimeout(resolve,50));
+  await new Promise(resolve=>setTimeout(resolve,350));
+  assert.equal(await evaluate('window.answerClicks'),1,"the enabled setting clicks once while the same round stays visible");
+  assert.equal(await evaluate('window.outlineAtAutoPress'),"5px","highlight must be set before the first auto-click event");
+  assert.equal(await highlighted(),true,"the highlight stays visible while the click awaits confirmation");
+  assert.match(await evaluate('readGameStatus()'), /Click sent/);
+  for (let i=0;i<40 && !(await evaluate('readGameStatus()')).includes('Click unconfirmed');i++) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(await highlighted(),true,"the highlight remains visible after an unconfirmed click");
+  assert.equal(await evaluate('window.answerClicks'),1,"unconfirmed clicks must not be repeated");
+  assert.match(await evaluate('readGameStatus()'), /Click unconfirmed/);
+
+  await evaluate(`document.getElementById('center-shield').remove();
+    document.querySelector('[data-functional-selector=answer-0]').disabled=true;
+    document.querySelector('h1').textContent='5. Which planet is red?';`);
+  for (let i=0;i<40 && !(await highlighted());i++) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(await highlighted(),true);
+  assert.equal(await evaluate('window.answerClicks'),1,"a disabled choice is never clicked");
+  assert.match(await evaluate('readGameStatus()'), /choice unavailable/);
+
+  await evaluate(`window.contentMode='deferred'; document.querySelector('[data-functional-selector=answer-0]').disabled=false;
+    document.querySelector('h1').textContent='6. Which planet is red?';`);
+  for (let i=0;i<40 && !(await evaluate('Boolean(window.finishAnswer)'));i++) await new Promise(resolve=>setTimeout(resolve,50));
+  const point = await evaluate(`(() => {
+    const box=document.querySelector('[data-functional-selector=answer-1]').getBoundingClientRect();
+    return { x:box.x+box.width/2, y:box.y+box.height/2 };
+  })()`);
+  await cdp('Input.dispatchMouseEvent', { ...point, type:'mousePressed', button:'left', clickCount:1 });
+  await cdp('Input.dispatchMouseEvent', { ...point, type:'mouseReleased', button:'left', clickCount:1 });
+  await evaluate('finishAnswer()');
+  for (let i=0;i<40 && !(await highlighted());i++) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(await evaluate('window.answerClicks'),2,"finishing AI must not click after the player selected an answer");
+
+  await evaluate(`window.contentMode='auto';
+    document.querySelector('main').insertAdjacentHTML('beforeend','<button data-functional-selector="multi-select-submit-button">Submit</button>');
+    document.querySelector('h1').textContent='7. Select the red planets';`);
+  for (let i=0;i<40 && !(await highlighted());i++) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(await evaluate('window.answerClicks'),2,"multi-select remains manual");
+  await evaluate(`const main=document.querySelector('main');
+    main.innerHTML='<h1 data-functional-selector="block-title">8. Which planet is red?</h1>'+
+      '<div role="radio" aria-label="A. Mars" tabindex="0">Mars</div>'+
+      '<div role="radio" aria-label="B. Earth" tabindex="0">Earth</div>';
+    const radio=main.querySelector('[role=radio]');
+    window.choiceGesture=[];
+    for (const type of ['pointerdown','mousedown','pointerup','mouseup','click']) {
+      radio.addEventListener(type,event=>{
+        choiceGesture.push({type,isTrusted:event.isTrusted,buttons:event.buttons,x:event.clientX,y:event.clientY});
+        if(type==='click' && choiceGesture.map(item=>item.type).join(',')==='pointerdown,mousedown,pointerup,mouseup,click') {
+          history.replaceState(null,"","/answer/sent");
+        }
+      });
+    }`);
+  for (let i=0;i<40 && !(await evaluate('readGameStatus()') || '').includes('Kahoot confirmed');i++) await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(await evaluate('window.answerClicks'),3,"an unambiguous answer with an accessible role can be clicked");
+  assert.equal(await evaluate('readGameStatus()'),"Kahoot confirmed the answer");
+  assert.equal(await evaluate("document.querySelector('[role=radio]').style.outlineWidth"), "",
+    "the highlight clears when the game confirms the answer");
+  const gesture = await evaluate('window.choiceGesture');
+  assert.deepEqual(gesture.map(event => [event.type, event.buttons]), [
+    ['pointerdown',1],['mousedown',1],['pointerup',0],['mouseup',0],['click',0]
+  ]);
+  assert.ok(gesture.every(event => !event.isTrusted && event.x > 0 && event.y > 0),
+    "every event should use the visible choice coordinates and remain a scripted event");
+  console.log("Real browser verified covered-center clicks, confirmation and manual fallback, accessible choices, and click guards.");
   if (runtimeMode) {
     const targets=await (await fetch(`http://127.0.0.1:${port}/json`)).json();
     const worker=targets.find(target=>target.type==='service_worker' && target.url.startsWith('chrome-extension://') && target.url.endsWith('/background.js'));
@@ -175,8 +285,24 @@ try {
     for(let i=0;i<100 && !(await evaluate('document.getElementById("materialsCount")?.textContent.includes("/100")'));i++){
       await new Promise(resolve=>setTimeout(resolve,50));
     }
-    assert.equal(await evaluate('chrome.runtime.getManifest().version'),'2.12.0');
-    await evaluate('document.getElementById("allowMaterialExcerpts").checked=true');
+    assert.equal(await evaluate('chrome.runtime.getManifest().version'), JSON.parse(await read("manifest.json")).version);
+    assert.equal(await evaluate('document.getElementById("autoClickSingle").checked'), false);
+    assert.equal(await evaluate('document.getElementById("autoClickSingle").disabled'), true);
+    assert.match(await evaluate('document.getElementById("autoClickLabel").textContent'), /unavailable/i);
+    await evaluate(`document.querySelector('details.advanced').open=true;
+      document.getElementById('autoClickSingle').click(); document.getElementById('save').click();`);
+    for (let i = 0; i < 100 && await evaluate('document.getElementById("feedback").textContent') !== 'Settings saved'; i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const settings = await evaluate(`chrome.runtime.sendMessage({type:'GET_POPUP'})`);
+    assert.equal(settings.settings.autoClickSingle, false, "saving the toolbar settings keeps auto-submit off");
+
+    await evaluate('document.getElementById("allowMaterialExcerpts").click()');
+    for (let i = 0; i < 100 && await evaluate('document.getElementById("allowMaterialExcerpts").disabled'); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const consent = await evaluate(`chrome.runtime.sendMessage({type:'GET_MATERIALS'})`);
+    assert.equal(consent.library.acceptsExcerpts, true);
     await attachPdf('Mars is the red planet.');
     const library=await evaluate(`chrome.runtime.sendMessage({type:'GET_MATERIALS'})`);
     assert.equal(library.ok,true,JSON.stringify(library));

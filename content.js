@@ -14,7 +14,9 @@
   const multiSelector = selector("multi-select-submit-button");
   const isQuestionIntro = () => /^\/getready\/?$/.test(location.pathname);
   const isAnswerScreen = () => /^\/gameblock\/?$/.test(location.pathname);
-  const buttonSelector = "button, input[type=button], input[type=submit], [role=button], [role=checkbox]";
+  const clickableChoiceSelector = "button, input[type=button], input[type=submit], [role=button], [role=radio]";
+  const buttonSelector = clickableChoiceSelector + ", [role=checkbox]";
+  const clickConfirmationMs = 1200;
   const answerSelector = [0, 1, 2, 3].map(index => selector("answer-" + index)).join(",");
   const headingSelector = "h1,h2,h3,h4,h5,h6,[role=heading]";
   const keyMissing = "API key required · open Settings → AI setup";
@@ -23,8 +25,10 @@
 
   let settings;
   let current;
-  let prediction;
+  let handledChoice;
   let wasQuestionIntro = false;
+  let preparedPrompt;
+  let previewStage;
   let missingSince = null;
   let scanScheduled = false;
   let initializedByBroadcast = false;
@@ -128,7 +132,7 @@
   let setupVisit = 0;
   const extensionOrigin = chrome.runtime.getURL("").slice(0, -1);
   const switchLabels = [
-    ["autoClick", "Auto-submit · Unavailable"],
+    ["autoClickSingle", "Auto-submit unavailable"],
     ["highlight", "Highlight answers"],
     ["vision", "Include question images"],
     ["stealth", "Hide status pill and highlights"]
@@ -138,7 +142,7 @@
     const input = ui("input");
     input.type = "checkbox";
     input.setAttribute("role", "switch");
-    input.disabled = key === "autoClick";
+    input.disabled = key === "autoClickSingle";
     field.append(input);
     return [key, { field, input }];
   }));
@@ -327,7 +331,13 @@
 
   function fillPreferences(source) {
     if (!source) return;
-    for (const [key, { input }] of Object.entries(switches)) input.checked = source[key];
+    for (const [key, { field, input }] of Object.entries(switches)) {
+      if (key === "autoClickSingle") {
+        input.disabled = source.autoSubmitAvailable !== true;
+        field.firstChild.nodeValue = input.disabled ? "Auto-submit unavailable" : "Auto-click single-answer questions";
+      }
+      input.checked = !input.disabled && source[key] === true;
+    }
   }
 
   function showPreferences(open, { focus = true } = {}) {
@@ -475,7 +485,9 @@
     event.preventDefault();
     if (!event.isTrusted || !settings || savingPreferences) return;
     const visit = preferenceVisit;
-    const draft = Object.fromEntries(Object.entries(switches).map(([key, { input }]) => [key, input.checked]));
+    const draft = Object.fromEntries(Object.entries(switches)
+      .filter(([, { input }]) => !input.disabled)
+      .map(([key, { input }]) => [key, input.checked]));
     savingPreferences = preferenceFields.disabled = savePreferences.disabled = true;
     try {
       const { settings: saved } = await send("SAVE_PANEL_PREFERENCES", { preferences: draft });
@@ -751,7 +763,8 @@
       return null;
     }
 
-    const multi = input ? undefined : findVisible(document, multiSelector);
+    const multi = !input && (findVisible(document, multiSelector) ||
+      options.some(option => option.button.matches("[role=checkbox], input[type=checkbox]")));
     const kind = input ? "text" : multi ? "multi" : "choice";
     const controls = input ? [input] : options.map(option => option.button);
     const prompt = readPrompt(controls);
@@ -799,54 +812,65 @@
     return snapshot?.signature === round.signature ? snapshot : null;
   }
 
-  function answerKey(text) {
-    const label = text.normalize("NFKC").toLowerCase().replace(/^\s*the\s+/, "")
-      .replace(/[’‘]/g, "'").replace(/[.!?]\s*$/, "").replace(/\s+/g, " ").trim();
-    const number = /^([+−-]?)(\d*)(?:\.(\d+))?$/.exec(label);
-    if (!number || !(number[2] || number[3])) return label;
-    const whole = number[2].replace(/^0+/, "") || "0";
-    const fraction = number[3]?.replace(/0+$/, "") || "";
-    const negative = /[-−]/.test(number[1]) && (whole !== "0" || fraction);
-    return (negative ? "-" : "") + whole + (fraction ? "." + fraction : "");
-  }
-
-  function variantScore(expected, option) {
-    if (expected === option) return 1;
-    const onlyWords = /^[\p{L}\p{M}]+(?: [\p{L}\p{M}]+)*$/u;
-    const sensitive = /\b(?:not|no|never|without|true|false|[ivxlcdm]{1,6})\b/i;
-    const length = Math.max(expected.length, option.length);
-    const maxEdits = length >= 14 ? 2 : 1;
-    if (Math.min(expected.length, option.length) < 6 ||
-        !onlyWords.test(expected) || !onlyWords.test(option) ||
-        sensitive.test(expected) || sensitive.test(option) ||
-        Math.abs(expected.length - option.length) > maxEdits) return 0;
-
-    let previous = Array.from({ length: option.length + 1 }, (_, index) => index);
-    for (let i = 1; i <= expected.length; i++) {
-      const row = [i];
-      for (let j = 1; j <= option.length; j++) {
-        const substitution = expected[i - 1] === option[j - 1] ? 0 : 1;
-        row[j] = Math.min(row[j - 1] + 1, previous[j] + 1, previous[j - 1] + substitution);
+  function visiblePoint(button) {
+    const bounds = button.getBoundingClientRect();
+    const left = Math.max(0, bounds.left);
+    const right = Math.min(innerWidth, bounds.right);
+    const top = Math.max(0, bounds.top);
+    const bottom = Math.min(innerHeight, bounds.bottom);
+    if (left >= right || top >= bottom) return null;
+    for (const x of [0.5, 0.2, 0.8]) {
+      for (const y of [0.5, 0.2, 0.8]) {
+        const clientX = left + (right - left) * x;
+        const clientY = top + (bottom - top) * y;
+        if (button.contains(document.elementFromPoint(clientX, clientY))) return { clientX, clientY };
       }
-      if (Math.min(...row) > maxEdits) return 0;
-      previous = row;
     }
-    const edits = previous[option.length];
-    return edits <= maxEdits ? 1 - edits / length : 0;
+    return null;
   }
 
-  function matchPreparedChoice(alternatives, choices) {
-    const labels = alternatives.map(answerKey).filter(Boolean);
-    const scored = choices.map(choice => {
-      const option = answerKey(choice.text);
-      const score = Math.max(0, ...labels.map(label => variantScore(label, option)));
-      return { index: choice.index, score };
-    }).sort((left, right) => right.score - left.score);
-    const [best, runnerUp] = scored;
-    if (!best || best.score < 0.85 || best.score === runnerUp?.score) return null;
-    if (best.score !== 1 && runnerUp?.score && best.score - runnerUp.score < 0.1) return null;
-    return best.index;
+  function sendChoiceGesture(button, point) {
+    const mouse = { ...point, view: window, bubbles: true, composed: true, cancelable: true, button: 0, detail: 1 };
+    const pointer = { ...mouse, pointerId: 1, pointerType: "mouse", isPrimary: true };
+    const canContinue = () => isAnswerScreen() && visible(button) &&
+      !button.closest(":disabled, [aria-disabled=true], [inert]");
+    const send = (type, EventClass, options, buttons) =>
+      canContinue() && button.dispatchEvent(new EventClass(type, { ...options, buttons }));
+
+    // Some controls track the press and release before handling activation.
+    // A canceled pointer press suppresses the compatibility mouse events.
+    const mouseEvents = send("pointerdown", PointerEvent, pointer, 1);
+    if (mouseEvents) send("mousedown", MouseEvent, mouse, 1);
+    send("pointerup", PointerEvent, pointer, 0);
+    if (mouseEvents) send("mouseup", MouseEvent, mouse, 0);
+    send("click", PointerEvent, pointer, 0);
   }
+
+  function clickSuggestedChoice(snapshot, answer) {
+    if (settings.autoSubmitAvailable !== true || snapshot.kind !== "choice" || answer.indices?.length !== 1) return "";
+    if (!settings.autoClickSingle) return "Auto-click off";
+    if (settingPower) return "Auto-click paused";
+    if (document.visibilityState !== "visible") return "Auto-click skipped: tab hidden";
+    if (handledChoice === snapshot.signature) return "Answer already clicked";
+
+    const button = snapshot.options.find(option => option.index === answer.indices[0])?.button;
+    if (!visible(button) || !button.matches(clickableChoiceSelector) ||
+        button.closest(":disabled, [aria-disabled=true], [inert]")) return "Auto-click skipped: choice unavailable";
+
+    const point = visiblePoint(button);
+    if (!point) return "Auto-click skipped: choice covered or off-screen";
+    handledChoice = snapshot.signature;
+    sendChoiceGesture(button, point);
+    return null;
+  }
+
+  document.addEventListener("click", event => {
+    if (!event.isTrusted || !settings?.enabled || !isAnswerScreen()) return;
+    const snapshot = readRound();
+    if (snapshot?.kind === "choice" && snapshot.options.some(option => option.button.contains(event.target))) {
+      handledChoice = snapshot.signature;
+    }
+  }, true);
 
   function samePrompt(earlier, later) {
     if (!earlier || !later || earlier.key !== later.key || earlier.imageKey !== later.imageKey) return false;
@@ -854,60 +878,56 @@
     return !earlier.roundId || !later.roundId || earlier.roundId === later.roundId;
   }
 
-  function startPrediction(prompt) {
-    const stage = { prompt, startedAt: performance.now() };
-    prediction = stage;
+  function preparePreview(prompt) {
+    preparedPrompt = prompt;
+    // These prompts depend on the choices. Prepare references and images locally.
+    if (!prompt.question || /\b(?:which of (?:the following|these)|select all|(?:all|none) of the above|except)\b/i.test(prompt.question)) {
+      void send("PREPARE_QUESTION", { question: prompt.question, imageUrl: prompt.imageUrl }).catch(() => {});
+      return;
+    }
+    const stage = { prompt, settled: false };
+    previewStage = stage;
     stage.result = send("SOLVE_QUESTION", {
       kind: "preview", question: prompt.question, options: [], imageUrl: prompt.imageUrl
-    }).then(result => {
-      stage.ready = result;
-      stage.readyAt = performance.now();
-      scheduleScan();
+    }).catch(() => null).then(result => {
+      stage.settled = true;
       return result;
-    }, error => {
-      stage.ready = { error: error.message };
-      scheduleScan();
-      return stage.ready;
     });
   }
 
-  function showPreview(prompt, force) {
-    if (!samePrompt(prediction?.prompt, prompt) || (force && prediction.ready)) startPrediction(prompt);
-    const result = prediction.ready;
-    if (result?.error) return setStatus(result.error, "error");
-    if (result?.answer) return setStatus("Answer prepared · waiting for choices", "success");
-    setStatus(result ? "Waiting for choices to solve…" : "Analyzing question early…");
+  function matchPreview(snapshot, result) {
+    if (!result?.answer?.text) return null;
+    const key = text => text.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+    const labels = new Set((result.answer.alternatives || [result.answer.text]).map(key));
+    const matches = snapshot.choices.filter(choice => labels.has(key(choice.text)));
+    if (matches.length !== 1) return null;
+    return { ...result, answer: { indices: [matches[0].index] }, previewMatch: true };
   }
 
-  function answerFromPrediction(snapshot, result) {
-    const predicted = result?.answer?.text;
-    if (!predicted || snapshot.kind === "multi") return null;
-    if (snapshot.kind === "text") {
-      const limit = snapshot.input.maxLength;
-      return limit >= 0 && predicted.length > limit ? null : { ...result, early: true };
-    }
-    const index = matchPreparedChoice(result.answer.alternatives || [predicted], snapshot.choices);
-    if (index === null) return null;
-    return { ...result, answer: { indices: [index] }, early: true };
-  }
-
-  async function resolveAnswer(snapshot, stage) {
-    const prepared = answerFromPrediction(snapshot, stage?.ready);
-    if (prepared) return prepared;
-
-    const withChoices = send("SOLVE_QUESTION", {
+  async function resolveRound(snapshot, force) {
+    const solveWithChoices = () => send("SOLVE_QUESTION", {
       kind: snapshot.kind, question: snapshot.prompt.question, options: snapshot.choices,
-      imageUrl: snapshot.prompt.imageUrl
+      imageUrl: snapshot.prompt.imageUrl, fresh: force
     });
-    if (!stage || stage.ready || snapshot.kind === "multi") return withChoices;
+    const stage = previewStage;
+    if (force || snapshot.kind !== "choice" || !samePrompt(stage?.prompt, snapshot.prompt)) return solveWithChoices();
 
-    const pendingPreview = stage.result.then(result => {
-      const match = answerFromPrediction(snapshot, result);
-      if (!match) throw new Error("Preview needs the answer choices.");
-      return match;
+    const match = stage.result.then(result => matchPreview(snapshot, result));
+    let timer;
+    const early = stage.settled ? await match : await Promise.race([
+      match, new Promise(resolve => { timer = setTimeout(() => resolve(null), 1000); })
+    ]);
+    clearTimeout(timer);
+    if (early) return early;
+    if (stage.settled) return solveWithChoices();
+
+    // A slow preview can still win while the request with choices is in flight.
+    const lateMatch = match.then(result => {
+      if (!result) throw new Error("Preview needs the answer choices.");
+      return result;
     });
     try {
-      return await Promise.any([withChoices, pendingPreview]);
+      return await Promise.any([solveWithChoices(), lateMatch]);
     } catch (error) {
       throw error.errors[0];
     }
@@ -919,30 +939,35 @@
     round.retryAt = null;
     setStatus("Solving…");
     try {
-      const stage = !force && samePrompt(prediction?.prompt, snapshot.prompt) ? prediction : null;
-      const result = await resolveAnswer(snapshot, stage);
+      const result = await resolveRound(snapshot, force);
       const live = verifyRound(round);
       if (!live) return;
-      const lead = stage ? Math.max(0, Math.round(round.choicesAt - stage.startedAt)) : 0;
-      const afterChoices = Math.round(performance.now() - round.choicesAt);
-      const readyEarly = stage?.readyAt <= round.choicesAt;
-      lastTiming = result.early ?
-        (readyEarly ? "Ready " + Math.round(round.choicesAt - stage.readyAt) : "Started " + lead) +
-          " ms before choices · matched " + afterChoices + " ms after" :
-        stage ? "Started " + lead + " ms before choices · needed the choices · " + afterChoices + " ms after" :
-          "Solved with the choices · " + afterChoices + " ms after they appeared";
+      const elapsed = Math.round(performance.now() - round.choicesAt);
+      lastTiming = (result.previewMatch ? "Preview matched " : "") + elapsed + " ms after answer controls appeared";
+      if (!result.answer) {
+        setStatus("No supported answer found");
+        return;
+      }
       round.answer = result.answer;
+      paintAnswer(live, round.answer);
       const label = result.answer.indices?.map(index => displayedChoice(
         live.options.find(option => option.index === index)
       )).join(", ");
-      paintAnswer(live, round.answer);
       if (!round.counted) {
         round.counted = true;
         void send("RECORD_SOLVED_ANSWER", { epoch: result.epoch, latency: result.latency }).catch(() => {});
       }
       renderSources(result.source);
-      setStatus((label ? "Suggested answer: " + label : "Suggested answer: " + result.answer.text) +
-        (result.source?.kind === "materials" ? " · your materials" : result.source?.kind === "model" ? " · AI knowledge (unverified)" : " · web"), "success");
+      round.suggestion = label || result.answer.text;
+      const clickNote = round.clickSentAt === undefined ? clickSuggestedChoice(live, round.answer) : null;
+      if (clickNote === null) {
+        round.clickSentAt ??= performance.now();
+        setStatus("Click sent: " + round.suggestion + " · waiting for Kahoot");
+      } else {
+        const source = result.source?.kind === "materials" ? "your materials" :
+          result.source?.kind === "model" ? "AI knowledge (unverified)" : "web";
+        setStatus("Suggested answer: " + round.suggestion + " · " + source + (clickNote ? " · " + clickNote : ""), "success");
+      }
     } catch (error) {
       if (verifyRound(round)) {
         if (error.retryable && round.attempts < 2) {
@@ -960,13 +985,13 @@
 
     const onIntro = isQuestionIntro();
     if (onIntro && !wasQuestionIntro) {
+      handledChoice = undefined;
       current = undefined;
-      prediction = undefined;
+      preparedPrompt = undefined;
+      previewStage = undefined;
       lastTiming = "";
       renderSources(null);
       clearOutlines();
-    } else if (!onIntro && !isAnswerScreen()) {
-      prediction = undefined;
     }
     wasQuestionIntro = onIntro;
 
@@ -976,20 +1001,23 @@
       if (location.pathname === "/answer/sent" && current &&
           !current.submitted && current.answer) {
         current.submitted = true;
+        clearOutlines();
         setStatus("Kahoot confirmed the answer", "success");
       }
       const preview = readPrompt();
       const sameQuestion = current && preview && samePrompt(current.prompt, preview);
+      if (preview && !sameQuestion && !samePrompt(preparedPrompt, preview) &&
+          !waitingFor?.startsWith("Answer text is hidden")) preparePreview(preview);
       if (performance.now() - missingSince >= 250 && current && !sameQuestion) {
         current = undefined;
         clearOutlines();
         if (status !== "Kahoot confirmed the answer") setStatus("Ready");
       }
       if (preview?.question && !sameQuestion &&
-          !waitingFor?.startsWith("Answer text is hidden")) showPreview(preview, force);
+          !waitingFor) setStatus(previewStage && !previewStage.settled ? "Analyzing question preview…" : "Waiting for answer controls…");
       else if (waitingFor && status !== waitingFor) setStatus(waitingFor);
       else if (force && !waitingFor) setStatus("No supported question is visible.");
-      else if (!waitingFor && /^(Waiting for|Analyzing question early|Answer prepared|Answer text is hidden)/.test(status)) setStatus("Ready");
+      else if (!waitingFor && /^(Analyzing question preview|Waiting for|Answer text is hidden)/.test(status)) setStatus("Ready");
       return;
     }
 
@@ -1000,7 +1028,12 @@
       current = { signature: snapshot.signature, prompt: snapshot.prompt, choicesAt: performance.now(),
         pending: false, submitted: false, answer: null };
     } else if (current.pending || !force) {
-      if (current.answer) paintAnswer(snapshot, current.answer);
+      if (current.clickSentAt !== undefined && !current.clickUnconfirmed &&
+          performance.now() - current.clickSentAt >= clickConfirmationMs) {
+        current.clickUnconfirmed = true;
+        setStatus("Click unconfirmed · select manually: " + current.suggestion);
+      }
+      if (current.answer && !current.submitted) paintAnswer(snapshot, current.answer);
       if (current.pending || current.answer || !current.retryAt || performance.now() < current.retryAt) return;
     }
     void solve(current, snapshot, force);
@@ -1023,10 +1056,11 @@
       preferenceFields.disabled = savePreferences.disabled = false;
     }
     if (!next.enabled || !next.hasKey || connectionChanged) {
+      preparedPrompt = undefined;
+      previewStage = undefined;
       renderSources(null);
       if (!current?.submitted) current = undefined;
       else current.answer = null;
-      prediction = undefined;
       clearOutlines();
     }
     if (next.stealth || !next.highlight) clearOutlines();

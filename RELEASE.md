@@ -2,6 +2,14 @@
 
 The source is published under the [MIT license](LICENSE) for unpacked installation. RightPick is independent of Kahoot and is not listed on the Chrome Web Store.
 
+## 2.12.1
+
+- Shows the suggested answer as soon as it matches a visible choice, including a result from the question preview. Auto-submit is marked unavailable, and saved auto-click settings stay off.
+- Saves the PDF passage analysis setting across Settings sessions. Turning it off keeps the imported files and stops sending excerpts to the provider.
+- Sends up to three short excerpts per question while retaining supporting quote checks. Exact repeats can reuse a recent sourced result.
+- Distinguishes Gemini search limits from generation limits when Google provides enough detail. When only search is blocked, RightPick can try without search and labels the result as unverified.
+- Accepts valid, formatted answer choices and leaves ambiguous suggestions unhighlighted.
+
 ## 2.12.0
 
 - Imports selectable-text PDFs locally using bundled Mozilla PDF.js 6.5.438, with page progress and clear password, scanned-document and size errors. PDF bytes never go to AI file-upload APIs. No npm install or remote parser is required.
