@@ -2,12 +2,15 @@
 
 RightPick is an independent browser extension created by Harry Lagto (Hakkai). It is not affiliated with or endorsed by Kahoot! AS or any of the AI providers it supports.
 
-Last updated December 4, 2026.
+Last updated December 12, 2026.
 
 ## What RightPick uses
 
 - When you acknowledge the data notice and start RightPick, it reads visible question text and answer choices on the Kahoot player page. If question images are enabled, it can also fetch a question image from the Kahoot image CDN.
 - It sends the question, choices, and optional image over HTTPS to the selected AI service. An early question and its later version with choices may result in two requests. The **Test key** button sends a short test prompt, with no quiz content.
+- Attaching study materials stores extracted document text and filenames in trusted local extension storage in this browser profile. Materials are not synced, sent to a developer server, or uploaded through provider file-storage APIs. This text is not encrypted by RightPick. It remains until you remove it in Settings or uninstall the extension; your original disk files are unchanged.
+- For material-assisted answers, RightPick searches locally and sends up to ten relevant passages, their filenames and the question to your selected AI. The model analyzes those passages remotely, subject to the provider's retention policy. The library is local storage, not an offline AI system. A supporting quote is checked against the selected passages before a result is labeled as coming from materials.
+- If the materials cannot support the answer, or no files are attached, RightPick enables the selected provider's web-search tool. These requests contain the question, choices and any enabled question image, but omit the private material passages. The provider and its search partners can process search queries and results under their own terms. Source links and Gemini search suggestions are displayed in the player dashboard. Clicking an external link opens that source; displaying search suggestions may load their images. Web search can incur additional provider charges.
 - The key is sent only to its provider as request authentication. RightPick encrypts saved provider keys using AES-GCM. A non-exportable encryption key stays in the extension's IndexedDB, and encrypted credentials, model selections, preferences and data-notice acknowledgment stay in local extension storage. Protection is tied to the browser profile. Use a dedicated API key and limit its quota where your provider allows.
 - Answer counts and timings are held in session storage. RightPick does not persist quiz questions or answers, collect analytics, use a relay run by the developer, or forward your key to other providers. There is no account or sync service run by RightPick.
 - On other websites, clicking RightPick gives it temporary access to display the glass dashboard in that tab. The panel does not read or send the website's content. Provider keys can be entered in the browser-owned popup outside Kahoot.

@@ -35,7 +35,7 @@
         <h2 id="assistantTitle">Answer<br>assistant</h2>
         <label id="dataNotice" class="data-notice" hidden>
           <input id="acceptDataNotice" type="checkbox">
-          <span>While RightPick is running, send visible question text, choices, and any enabled question image to the selected AI provider.</span>
+          <span>Send questions, choices, enabled images and relevant material passages to your AI. If materials cannot support an answer, use provider web search (may cost extra).</span>
         </label>
         <div class="lens" aria-hidden="true"></div>
         <button class="primary" id="toggleSolver" type="button" disabled>
@@ -105,6 +105,18 @@
             <span id="savedModelsCount"></span>
           </div>
           <ul id="savedModelList"></ul>
+        </section>
+
+        <section class="glass materials" aria-labelledby="materialsTitle">
+          <div class="row"><h2 id="materialsTitle">Your materials</h2><span id="materialsCount">Loading…</span></div>
+          <p class="key-notice">Primary source for answers. Stored in this browser only. Relevant passages are sent to your selected AI; private passages are excluded from web-search requests.</p>
+          <label class="material-consent"><input id="allowMaterialExcerpts" type="checkbox"> Allow relevant passages to be analyzed by my AI provider</label>
+          <label for="materialFiles">Attach study materials</label>
+          <input id="materialFiles" type="file" accept=".txt,.md,.markdown,.csv,.json,.html,.htm" multiple>
+          <p class="key-notice">TXT, Markdown, CSV, JSON, HTML · 350 KB text per file · 20 files / 2 MB total. Export PDF, Word or scanned pages to text first.</p>
+          <ul id="materialList"></ul>
+          <button id="clearMaterials" type="button" hidden>Remove all materials</button>
+          <p id="materialStatus" class="feedback" role="status"></p>
         </section>
 
         <details class="glass advanced">

@@ -53,7 +53,7 @@ function buildRequest(provider, profile, instruction, text, image) {
       url: origin + "/v1beta/models/" + encodeURIComponent(id) + ":generateContent",
       headers: { "x-goog-api-key": apiKey },
       body: { systemInstruction: { parts: [{ text: instruction }] },
-        contents: [{ role: "user", parts }], generationConfig: config }
+        contents: [{ role: "user", parts }], generationConfig: { ...config } }
     };
   }
 
@@ -90,7 +90,7 @@ function buildRequest(provider, profile, instruction, text, image) {
   return {
     url: origin + "/api/v1/chat/completions",
     headers: { Authorization: "Bearer " + apiKey },
-    body: { model, max_tokens: 256,
+    body: { model, max_tokens: 256, plugins: [{ id: "web", enabled: false }],
       ...(model === "openai/gpt-5.6-luna" && { reasoning: { effort: "none" } }),
       messages: [{ role: "system", content: instruction }, { role: "user", content }] }
   };

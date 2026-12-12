@@ -65,6 +65,38 @@
   const panelConnection = ui("section", "tile connection");
   const panelStatus = ui("p", "status");
   const panelTiming = ui("p", "timing");
+  const panelSources = ui("details", "sources");
+  panelSources.hidden = true;
+  function renderSources(source) {
+    panelSources.replaceChildren();
+    panelSources.hidden = !source?.items?.length;
+    panelSources.open = source?.kind === "web";
+    if (panelSources.hidden) return;
+    panelSources.append(ui("summary", "", source.kind === "materials" ? "From your materials" : "Web sources"));
+    for (const item of source.items) {
+      if (source.kind === "materials") {
+        panelSources.append(ui("p", "", item.title + " — “" + item.quote + "”"));
+      } else {
+        try {
+          const url = new URL(item.url);
+          if (!/^https?:$/.test(url.protocol)) continue;
+          const link = ui("a", "", item.title);
+          link.href = url.href;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          panelSources.append(link, ui("br"));
+        } catch { /* Ignore malformed citations. */ }
+      }
+    }
+    if (source.searchSuggestions) {
+      const suggestions = ui("iframe");
+      suggestions.title = "Google Search suggestions";
+      suggestions.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
+      suggestions.style.cssText = "width:100%;height:110px;border:0";
+      suggestions.srcdoc = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src https:; base-uri \'none\'; form-action \'none\'">' + source.searchSuggestions;
+      panelSources.append(suggestions);
+    }
+  }
   const panelHelp = ui("p", "help");
   const panelClose = ui("button", "close", "×");
   const panelSettings = ui("button", "", "Settings");
@@ -130,7 +162,7 @@
   acceptDataNotice.type = "checkbox";
   panelConsent.hidden = true;
   panelConsent.append(acceptDataNotice, ui("span", "",
-    "While RightPick is running, send visible question text, choices, and any enabled question image to the selected AI provider."));
+    "Send questions, choices, enabled images and relevant material passages to your AI. If materials cannot support an answer, use provider web search (may cost extra)."));
   panelClose.type = panelSettings.type = panelPower.type = panelReset.type = "button";
   panelClose.setAttribute("aria-label", "Close RightPick dashboard");
   panelReset.setAttribute("aria-label", "Reset session stats");
@@ -154,7 +186,7 @@
   panelHeader.append(panelBrand, panelActions);
   panelHeroHeader.append(panelPhase, panelModel);
   panelHero.append(panelHeroHeader, assistantTitle, lens, panelConsent, panelPower);
-  panelConnection.append(panelSite, panelStatus, panelTiming);
+  panelConnection.append(panelSite, panelStatus, panelTiming, panelSources);
   sessionHeader.append(ui("h3", "", "Session"), panelReset);
   solvedCard.append(ui("dt", "", "Questions solved"), panelSolved);
   latencyCard.append(ui("dt", "", "Last latency"), panelLatency);
@@ -901,7 +933,9 @@
         round.counted = true;
         void send("RECORD_SOLVED_ANSWER", { epoch: result.epoch, latency: result.latency }).catch(() => {});
       }
-      setStatus(label ? "Suggested answer: " + label : "Suggested answer: " + result.answer.text, "success");
+      renderSources(result.source);
+      setStatus((label ? "Suggested answer: " + label : "Suggested answer: " + result.answer.text) +
+        (result.source?.kind === "materials" ? " · your materials" : " · web"), "success");
     } catch (error) {
       if (verifyRound(round)) setStatus(error.message, "error");
     } finally {
@@ -917,6 +951,7 @@
       current = undefined;
       prediction = undefined;
       lastTiming = "";
+      renderSources(null);
       clearOutlines();
     } else if (!onIntro && !isAnswerScreen()) {
       prediction = undefined;
@@ -948,6 +983,7 @@
 
     missingSince = null;
     if (snapshot.signature !== current?.signature) {
+      renderSources(null);
       clearOutlines();
       current = { signature: snapshot.signature, prompt: snapshot.prompt, choicesAt: performance.now(),
         pending: false, submitted: false, answer: null };
@@ -975,6 +1011,7 @@
       preferenceFields.disabled = savePreferences.disabled = false;
     }
     if (!next.enabled || !next.hasKey || connectionChanged) {
+      renderSources(null);
       if (!current?.submitted) current = undefined;
       else current.answer = null;
       prediction = undefined;

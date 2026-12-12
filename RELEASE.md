@@ -2,6 +2,13 @@
 
 The source is published under the [MIT license](LICENSE) for unpacked installation. RightPick is independent of Kahoot and is not listed on the Chrome Web Store.
 
+## 2.11.0
+
+- Adds a local study-materials library to toolbar and embedded Settings. Imports UTF-8 TXT, Markdown, CSV, JSON and HTML with file-size limits, replacement, removal and explicit passage-sharing consent.
+- Retrieves local passages first, asks the AI to answer from the supplied material, and verifies supporting quote text before labeling an answer as material-based.
+- Uses native provider web search when materials are absent or unsupported by the retrieved evidence. Displays source quotes or web citations and reports missing search support instead of claiming an ungrounded answer is searched.
+- Keeps material text in trusted browser storage and excludes it from web-search requests. Refreshes the first-run data notice for this changed data flow.
+
 ## 2.10.7
 
 - Sends Claude's required browser-access header for key tests and answers, and distinguishes account-policy restrictions from invalid keys.

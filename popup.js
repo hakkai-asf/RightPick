@@ -52,6 +52,89 @@ function show(element, message, level = "") {
   element.dataset.level = level;
 }
 
+function materialRequest(type, data = {}) {
+  return send(inline ? "INLINE_MATERIALS_" + type : type, data);
+}
+
+function renderMaterials(library) {
+  const total = library.files.reduce((sum, file) => sum + file.bytes, 0);
+  $("materialsCount").textContent = library.files.length + "/20 · " + Math.ceil(total / 1000) + " KB";
+  $("clearMaterials").hidden = !library.files.length;
+  $("clearMaterials").textContent = "Remove all materials";
+  delete $("clearMaterials").dataset.confirm;
+  $("materialList").replaceChildren(...library.files.map(file => {
+    const row = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = file.name + " · " + Math.ceil(file.bytes / 1000) + " KB";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", "Remove " + file.name);
+    remove.addEventListener("click", () => changeMaterials("REMOVE_MATERIAL", { id: file.id }));
+    row.append(label, remove);
+    return row;
+  }));
+}
+
+let materialBusy = false;
+async function changeMaterials(type, data) {
+  if (materialBusy) return;
+  materialBusy = true;
+  $("materialFiles").disabled = $("clearMaterials").disabled = true;
+  show($("materialStatus"), "Saving materials…");
+  try {
+    const { library } = await materialRequest(type, data);
+    renderMaterials(library);
+    show($("materialStatus"), library.files.length ? "Saved locally · materials first, web if needed" : "No materials · web search will be used", "success");
+  } catch (error) { show($("materialStatus"), error.message, "error"); }
+  finally {
+    materialBusy = false;
+    $("materialFiles").disabled = $("clearMaterials").disabled = false;
+    $("materialFiles").value = "";
+  }
+}
+
+$("materialFiles").addEventListener("change", async event => {
+  const chosen = [...event.target.files];
+  if (!chosen.length || materialBusy) return;
+  try {
+    if (!$("allowMaterialExcerpts").checked) throw new Error("Allow passage analysis before attaching materials.");
+    if (chosen.length > 20 || chosen.some(file => file.size > 1000000)) throw new Error("Select up to 20 files, each under 1 MB before text extraction.");
+    const files = [];
+    for (const file of chosen) {
+      let text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      if (/\.html?$/i.test(file.name)) {
+        // Detached parser: do not insert imported markup into a live document.
+        const template = document.createElement("template");
+        template.innerHTML = text;
+        const doc = template.content;
+        doc.querySelectorAll("script,style,noscript,iframe,object,embed,svg,head").forEach(node => node.remove());
+        doc.querySelectorAll("p,div,br,li,tr,h1,h2,h3,section").forEach(node => node.append(document.createTextNode("\n")));
+        text = doc.textContent;
+      }
+      files.push({ name: file.name, text });
+    }
+    await changeMaterials("ADD_MATERIALS", { files, acceptsExcerpts: true });
+  } catch (error) {
+    show($("materialStatus"), error.message, "error");
+    event.target.value = "";
+  }
+});
+
+$("clearMaterials").addEventListener("click", () => {
+  if (!$("clearMaterials").dataset.confirm) {
+    $("clearMaterials").dataset.confirm = "true";
+    $("clearMaterials").textContent = "Confirm remove all";
+    return;
+  }
+  void changeMaterials("CLEAR_MATERIALS", {});
+});
+
+async function loadMaterials() {
+  try { renderMaterials((await materialRequest("GET_MATERIALS")).library); }
+  catch (error) { show($("materialStatus"), error.message, "error"); }
+}
+
 async function updatePageStatus() {
   if (checkingTab || document.hidden || $("dashboard").hidden) return;
   checkingTab = true;
@@ -355,6 +438,7 @@ async function saveSetup() {
   } finally {
     busy = false;
     fields.disabled = false;
+    void loadMaterials();
     if (!inline) renderPower();
   }
 }
@@ -442,6 +526,7 @@ if (inline) {
     renderSavedModels(result.savedModels, { provider, model: profiles[provider].model });
     renderProfile();
     fields.disabled = false;
+    void loadMaterials();
     window.parent.postMessage({ rightpick: "setup-ready" }, "https://kahoot.it");
     const resize = new ResizeObserver(() => {
       const height = Math.ceil(document.body.getBoundingClientRect().height) + 2;
@@ -454,6 +539,7 @@ if (inline) {
   renderSettings(result.settings);
   renderStats(result.stats);
   fields.disabled = false;
+  void loadMaterials();
   $("reset").disabled = false;
   void updatePageStatus();
   setInterval(updatePageStatus, 900);

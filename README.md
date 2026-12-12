@@ -86,6 +86,19 @@ Provider key portals: [Google AI Studio](https://aistudio.google.com/apikey) · 
 
 For Claude, choose **Anthropic** and use a Claude Platform API key with API credits. **Test key** requests browser access to `api.anthropic.com`. Some Anthropic organizations block browser requests even with a valid key; RightPick reports that restriction separately from an invalid key. [Claude API authentication](https://platform.claude.com/docs/en/manage-claude/authentication)
 
+### Use your own study materials
+
+Open **Settings → Your materials**, allow passage analysis, then attach your notes. This works in the toolbar Settings and the embedded Kahoot Settings. Supported formats are UTF-8 TXT, Markdown, CSV, JSON and HTML. Export PDF, Word documents, slides and scanned pages to text first; this build does not include PDF extraction or OCR.
+
+- RightPick stores extracted text only in this browser profile, without cloud file uploads or sync. Limits are 20 files, 350 KB of extracted text per file, and 2 MB total. Adding the same filename replaces its earlier version. Remove one file or all materials in Settings.
+- For each question, RightPick ranks local passages using question terms, then sends up to ten relevant passages to your selected AI. Materials are its primary source, even if a course uses a convention different from general knowledge. It accepts a material-based result only when the response includes a supporting quote that exists in the selected passage. This checks the quote's existence, not whether the model's interpretation is correct. Retrieval is bounded and may miss synonyms or indirect references.
+- If no relevant passages exist, or the model cannot support its answer from the passages, it uses the selected provider's web-search tool. With no attachments it starts with web search. Private reference passages are omitted from web-search requests. The question, choices and any enabled question image still go to the provider.
+- The status identifies **your materials** or **web**. Open the RightPick dashboard to inspect supporting quotes and filenames or web links. A model/account without working web-search support reports an error rather than treating model memory as a searched answer. Key tests do not test web-search availability.
+
+Web search may add provider charges and latency. Source lookup still starts during the question preview. The update requires accepting the refreshed data notice before starting again. This uses your external AI provider to analyze relevant excerpts; it is not offline AI. Provider retention rules apply to those excerpts.
+
+Search integrations: [Gemini grounding](https://ai.google.dev/gemini-api/docs/google-search), [OpenAI web search](https://developers.openai.com/api/docs/guides/tools-web-search), [Claude web search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool), [OpenRouter web search](https://openrouter.ai/docs/guides/features/server-tools/web-search).
+
 ### Screenshots
 
 <a href="docs/images/dashboard.png"><img src="docs/images/dashboard.png" alt="RightPick dashboard with model selection, connection status, and session stats" width="420"></a>

@@ -15,7 +15,7 @@ const question = {
   options: [{ index: 0, text: "Mars" }, { index: 1, text: "Earth" }]
 };
 
-function boot({ settings, allowHosts = true, response, keyStore = new Map() } = {}) {
+function boot({ settings, materials, allowHosts = true, response, keyStore = new Map() } = {}) {
   const calls = [];
   const trust = [];
   const storage = initial => {
@@ -31,7 +31,7 @@ function boot({ settings, allowHosts = true, response, keyStore = new Map() } = 
       async remove(key) { delete data[key]; }
     };
   };
-  const local = storage({ settings });
+  const local = storage({ settings, materials });
   const session = storage({});
   const indexedDB = {
     open() {
@@ -85,9 +85,7 @@ function boot({ settings, allowHosts = true, response, keyStore = new Map() } = 
     },
     async fetch(url, options) {
       calls.push({ url: String(url), options });
-      return response?.() ?? Response.json({
-        candidates: [{ finishReason: "STOP", content: { parts: [{ text: "0" }] } }]
-      });
+      return response?.(url, options) ?? groundedGemini("0");
     }
   });
   vm.runInContext(source("background.js"), context, { filename: "background.js" });
@@ -95,6 +93,12 @@ function boot({ settings, allowHosts = true, response, keyStore = new Map() } = 
     if (!handler(message, sender, result => resolve(structuredClone(result)))) resolve(undefined);
   });
   return { send, calls, trust, local };
+}
+
+function groundedGemini(text) {
+  return Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text }] },
+    groundingMetadata: { groundingChunks: [{ web: { uri: "https://example.com/planets", title: "Planets" } }] }
+  }] });
 }
 
 test("upgrades stay stopped until the user accepts the data notice", async () => {
@@ -222,8 +226,8 @@ test("preview accepts short provider answers in numeric, quoted, array and fence
   ];
   for (const [text, answer] of cases) {
     const { send } = boot({
-      settings: { apiKey: dummyKey, enabled: true, consentVersion: 1 },
-      response: () => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }] })
+      settings: { apiKey: dummyKey, enabled: true, consentVersion: 2 },
+      response: () => groundedGemini(text)
     });
     const result = await send(preview, player);
     assert.equal(result.ok, true, text);
@@ -240,7 +244,7 @@ test("Claude saved keys survive restart and authenticate both tests and answers 
   assert.equal(JSON.stringify(stored).includes(dummyKey), false);
   let reply = "1";
   const worker = boot({ settings: stored, keyStore, response: () => Response.json({
-    content: [{ type: "text", text: reply }], stop_reason: "end_turn"
+    content: [{ type: "text", text: reply, citations: [{ url: "https://example.com/planets", title: "Planets" }] }], stop_reason: "end_turn"
   }) });
   const model = "claude-haiku-5-5";
   assert.equal((await worker.send({ type: "TEST_KEY", provider: "anthropic", model, apiKey: "" })).ok, true);
@@ -277,4 +281,158 @@ test("the worker rejects oversized provider replies", async () => {
   const result = await send({ type: "TEST_KEY", provider: "gemini", model: "gemini-3.5-flash-lite", apiKey: "" });
   assert.equal(result.ok, false);
   assert.match(result.error, /oversized response/);
+});
+
+const running = { apiKey: dummyKey, enabled: true, consentVersion: 2 };
+const studyFile = { name: "planets.md", text: "In this course the red planet is Earth. Use the course convention for this quiz." };
+
+test("materials take priority, cite a real quote, stay local across restart and never invoke search on a hit", async () => {
+  const first = boot();
+  const added = await first.send({ type: "ADD_MATERIALS", files: [studyFile], acceptsExcerpts: true });
+  assert.equal(added.ok, true);
+  assert.equal(JSON.stringify(added).includes(studyFile.text), false);
+  const stored = (await first.local.get("materials")).materials;
+  const worker = boot({ settings: running, materials: stored, response: (url, options) => {
+    const body = JSON.parse(options.body);
+    assert.equal(body.tools, undefined);
+    const references = JSON.parse(body.contents[0].parts[0].text).references;
+    assert.equal(references.length, 1);
+    return groundedGemini(JSON.stringify({ answer: 1,
+      evidence: [{ id: references[0].id, quote: "In this course the red planet is Earth." }] }));
+  } });
+  const solved = await worker.send(question, player);
+  assert.equal(solved.ok, true);
+  assert.deepEqual(solved.answer.indices, [1]);
+  assert.equal(solved.source.kind, "materials");
+  assert.equal(solved.source.items[0].title, "planets.md");
+  assert.equal(worker.calls.length, 1);
+  assert.equal((await worker.send({ type: "GET_MATERIALS" }, player)).ok, false);
+});
+
+test("missing or fabricated material evidence triggers web fallback without leaking reference text", async () => {
+  for (const localOutput of ["null", JSON.stringify({ answer: 1, evidence: [{ id: "invented", quote: "made up quote" }] })]) {
+    const worker = boot({ settings: running, response: (url, options) => {
+      const body = JSON.parse(options.body);
+      const prompt = JSON.parse(body.contents[0].parts[0].text);
+      if (prompt.references) return groundedGemini(localOutput);
+      assert.deepEqual(body.tools, [{ google_search: {} }]);
+      assert.equal(options.body.includes(studyFile.text), false);
+      return groundedGemini("0");
+    } });
+    await worker.send({ type: "ADD_MATERIALS", files: [studyFile], acceptsExcerpts: true });
+    const result = await worker.send(question, player);
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(result.answer.indices, [0]);
+    assert.equal(result.source.kind, "web");
+    assert.equal(worker.calls.length, 2);
+  }
+});
+
+test("no attachments uses web search, never presents an ungrounded answer as searched", async () => {
+  const worker = boot({ settings: running, response: () => Response.json({
+    candidates: [{ finishReason: "STOP", content: { parts: [{ text: "0" }] } }]
+  }) });
+  const result = await worker.send(question, player);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /no verifiable sources/);
+  assert.deepEqual(JSON.parse(worker.calls[0].options.body).tools, [{ google_search: {} }]);
+});
+
+test("material mutations require consent, enforce size limits, replace names atomically and remove data", async () => {
+  const worker = boot();
+  assert.equal((await worker.send({ type: "ADD_MATERIALS", files: [studyFile] })).ok, false);
+  assert.equal((await worker.send({ type: "ADD_MATERIALS", files: [{ name: "scan.pdf", text: "fake" }], acceptsExcerpts: true })).ok, false);
+  await worker.send({ type: "ADD_MATERIALS", files: [studyFile], acceptsExcerpts: true });
+  const invalid = await worker.send({ type: "ADD_MATERIALS", files: [{ name: "huge.txt", text: "a".repeat(350001) }], acceptsExcerpts: true });
+  assert.equal(invalid.ok, false);
+  const replacement = { ...studyFile, text: "The red planet is Mars." };
+  const changed = await worker.send({ type: "ADD_MATERIALS", files: [replacement], acceptsExcerpts: true });
+  assert.equal(changed.library.files.length, 1);
+  const removed = await worker.send({ type: "REMOVE_MATERIAL", id: changed.library.files[0].id });
+  assert.deepEqual(removed.library.files, []);
+  assert.equal(JSON.stringify(await worker.local.get("materials")).includes(replacement.text), false);
+});
+
+test("inline material access requires the same bound setup token and never exposes the library to the player", async () => {
+  const worker = boot();
+  const { token } = await worker.send({ type: "CREATE_INLINE_SETUP" }, player);
+  const frame = { id: "fixture", tab: player.tab, url: origin + "/popup.html#" + token, frameId: 2, documentId: "materials-setup" };
+  const add = { type: "INLINE_MATERIALS_ADD_MATERIALS", token, files: [studyFile], acceptsExcerpts: true };
+  assert.equal((await worker.send(add, frame)).ok, false);
+  await worker.send({ type: "GET_INLINE_SETUP", token }, frame);
+  assert.equal((await worker.send(add, frame)).library.files.length, 1);
+  assert.equal((await worker.send({ type: "INLINE_MATERIALS_GET_MATERIALS", token: "wrong" }, frame)).ok, false);
+});
+
+test("all providers enable native web search and normalize returned citations", () => {
+  const context = vm.createContext({ URL, TextEncoder });
+  vm.runInContext(source("providers.js") + "\n" + source("research.js"), context);
+  for (const [provider, fixture, expected] of [
+    ["gemini", { candidates: [{ groundingMetadata: { groundingChunks: [{ web: { uri: "https://example.com", title: "Source" } }] } }] }, "google_search"],
+    ["openai", { output: [{ content: [{ annotations: [{ type: "url_citation", url: "https://example.com" }] }] }] }, "web_search"],
+    ["anthropic", { content: [{ citations: [{ url: "https://example.com" }] }] }, "web_search_20250305"],
+    ["openrouter", { choices: [{ message: { annotations: [{ type: "url_citation", url_citation: { url: "https://example.com" } }] } }] }, "openrouter:web_search"]
+  ]) {
+    context.provider = provider;
+    context.fixture = fixture;
+    const result = vm.runInContext(`(() => {
+      const request = buildRequest(provider, { apiKey: "test", model: PROVIDERS[provider].model }, "Research", "Question");
+      enableWebSearch(provider, request);
+      return { body: request.body, source: providerSources(provider, fixture) };
+    })()`, context);
+    assert.equal(result.source.items[0].url, "https://example.com");
+    assert.ok(JSON.stringify(result.body.tools).includes(expected));
+  }
+});
+
+test("material evidence works for preview, typed, numeric-zero and multi-select answers", async () => {
+  for (const [kind, value, expected] of [
+    ["preview", "Earth", { text: "Earth", alternatives: ["Earth"] }],
+    ["text", "Earth", { text: "Earth" }],
+    ["choice", 0, { indices: [0] }],
+    ["multi", [0, 1], { indices: [0, 1] }]
+  ]) {
+    const worker = boot({ settings: running, response: (url, options) => {
+      const { references } = JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
+      return groundedGemini(JSON.stringify({ answer: value,
+        evidence: [{ id: references[0].id, quote: "In this course the red planet is Earth." }] }));
+    } });
+    await worker.send({ type: "ADD_MATERIALS", files: [studyFile], acceptsExcerpts: true });
+    const result = await worker.send({ ...question, kind, options: ["preview", "text"].includes(kind) ? [] : question.options }, player);
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(result.answer, expected);
+    assert.equal(result.source.kind, "materials");
+  }
+});
+
+test("removing materials cancels a pending answer and prevents stale source reuse", async () => {
+  let respond;
+  let started;
+  const ready = new Promise(resolve => { started = resolve; });
+  const worker = boot({ settings: running, response: () => {
+    started();
+    return new Promise(resolve => { respond = resolve; });
+  } });
+  await worker.send({ type: "ADD_MATERIALS", files: [studyFile], acceptsExcerpts: true });
+  const solving = worker.send(question, player);
+  await ready;
+  await worker.send({ type: "CLEAR_MATERIALS" });
+  respond(groundedGemini("null"));
+  const result = await solving;
+  assert.equal(result.ok, false);
+  assert.match(result.error, /cancelled/);
+  assert.equal(worker.calls.length, 1);
+});
+
+test("retrieval reaches the end of a large file and invalid quote text cannot pass evidence checks", () => {
+  const context = vm.createContext({ TextEncoder });
+  vm.runInContext(source("materials.js"), context);
+  const output = vm.runInContext(`(() => {
+    const chunks = materialChunks([{id:'f',name:'large.txt',text:'unrelated '.repeat(9000)+'Mars is the red planet.'}]);
+    const passages = retrieveMaterials(chunks, 'Which planet is red?');
+    const fabricated = supportedMaterialAnswer(JSON.stringify({answer:0,evidence:[{id:passages[0].id,quote:'Not present in this text.'}]}), passages, () => ({indices:[0]}), 'choice');
+    return { found: passages.some(p => p.text.includes('Mars is the red planet.')), fabricated };
+  })()`, context);
+  assert.equal(output.found, true);
+  assert.equal(output.fabricated, null);
 });
