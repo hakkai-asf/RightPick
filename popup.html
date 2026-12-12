@@ -6,6 +6,7 @@
   <title>RightPick: Kahoot AI Answer Assistant</title>
   <link rel="stylesheet" href="popup.css">
   <script src="popup.js" defer></script>
+  <script src="pdf-import.js" defer></script>
 </head>
 <body class="native-shell surface">
   <header class="header">
@@ -95,7 +96,7 @@
             <button type="button" id="removeKey" hidden>Remove key</button>
             <span class="badge" id="keyStatus" role="status">No key</span>
           </div>
-          <p class="key-notice">Keys stay in this browser and are sent only to their provider. Test key sends a short test prompt.</p>
+          <p class="key-notice">Keys stay in this browser and are sent only to their provider. Claude tests check key and model access; other providers receive a short test prompt. Billing or search access may still need setup.</p>
           <button type="button" id="providerAccess" hidden>Open toolbar setup to allow access</button>
         </section>
 
@@ -112,8 +113,8 @@
           <p class="key-notice">Primary source for answers. Stored in this browser only. Relevant passages are sent to your selected AI; private passages are excluded from web-search requests.</p>
           <label class="material-consent"><input id="allowMaterialExcerpts" type="checkbox"> Allow relevant passages to be analyzed by my AI provider</label>
           <label for="materialFiles">Attach study materials</label>
-          <input id="materialFiles" type="file" accept=".txt,.md,.markdown,.csv,.json,.html,.htm" multiple>
-          <p class="key-notice">TXT, Markdown, CSV, JSON, HTML · 350 KB text per file · 20 files / 2 MB total. Export PDF, Word or scanned pages to text first.</p>
+          <input id="materialFiles" type="file" accept=".pdf,.txt,.md,.markdown,.csv,.json,.html,.htm" multiple>
+          <p class="key-notice">PDF, TXT, Markdown, CSV, JSON, HTML · 100 files / 50 MB text total · 5 MB text per file. PDF uploads up to 50 MB and 1,500 pages. Scanned PDFs need OCR first.</p>
           <ul id="materialList"></ul>
           <button id="clearMaterials" type="button" hidden>Remove all materials</button>
           <p id="materialStatus" class="feedback" role="status"></p>

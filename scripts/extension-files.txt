@@ -3,6 +3,11 @@ background.js
 providers.js
 credentials.js
 materials.js
+pdf-import.js
+pdfjs.min.mjs
+pdfjs.worker.min.mjs
+pdfjs-LICENSE.txt
+THIRD_PARTY.md
 research.js
 content.js
 page-glass.js

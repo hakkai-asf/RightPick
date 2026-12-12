@@ -48,8 +48,12 @@ jobs:
         run: |
           set -eu
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "Release already exists; leaving its assets unchanged."
-            exit 0
+            if [ "$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')" = "false" ]; then
+              echo "Release already published; leaving its assets unchanged."
+              exit 0
+            fi
+            gh release upload "$RELEASE_TAG" dist/rightpick-*.zip dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/rightpick-*.zip dist/SHA256SUMS.txt --verify-tag --draft --title "RightPick $RELEASE_TAG" --notes-file dist/release-notes.md
           fi
-          gh release create "$RELEASE_TAG" dist/rightpick-*.zip dist/SHA256SUMS.txt --verify-tag --draft --title "RightPick $RELEASE_TAG" --notes-file dist/release-notes.md
           gh release edit "$RELEASE_TAG" --draft=false --latest

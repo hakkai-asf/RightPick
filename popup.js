@@ -58,7 +58,7 @@ function materialRequest(type, data = {}) {
 
 function renderMaterials(library) {
   const total = library.files.reduce((sum, file) => sum + file.bytes, 0);
-  $("materialsCount").textContent = library.files.length + "/20 · " + Math.ceil(total / 1000) + " KB";
+  $("materialsCount").textContent = library.files.length + "/100 · " + (total / 1048576).toFixed(1) + " MB";
   $("clearMaterials").hidden = !library.files.length;
   $("clearMaterials").textContent = "Remove all materials";
   delete $("clearMaterials").dataset.confirm;
@@ -77,8 +77,9 @@ function renderMaterials(library) {
 }
 
 let materialBusy = false;
+let materialImporting = false;
 async function changeMaterials(type, data) {
-  if (materialBusy) return;
+  if (materialBusy || materialImporting) return;
   materialBusy = true;
   $("materialFiles").disabled = $("clearMaterials").disabled = true;
   show($("materialStatus"), "Saving materials…");
@@ -96,13 +97,17 @@ async function changeMaterials(type, data) {
 
 $("materialFiles").addEventListener("change", async event => {
   const chosen = [...event.target.files];
-  if (!chosen.length || materialBusy) return;
+  if (!chosen.length || materialBusy || materialImporting) return;
+  materialImporting = true;
+  $("materialFiles").disabled = $("clearMaterials").disabled = true;
+  let imported = 0;
   try {
     if (!$("allowMaterialExcerpts").checked) throw new Error("Allow passage analysis before attaching materials.");
-    if (chosen.length > 20 || chosen.some(file => file.size > 1000000)) throw new Error("Select up to 20 files, each under 1 MB before text extraction.");
-    const files = [];
+    if (chosen.length > 100 || chosen.some(file => file.size > 50 * 1024 * 1024)) throw new Error("Select up to 100 files, each under 50 MB before text extraction.");
     for (const file of chosen) {
-      let text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      show($("materialStatus"), "Reading " + file.name + "…");
+      let text = /\.pdf$/i.test(file.name) ? await extractPdfMaterial(file, message => show($("materialStatus"), message)) :
+        new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
       if (/\.html?$/i.test(file.name)) {
         // Detached parser: do not insert imported markup into a live document.
         const template = document.createElement("template");
@@ -112,11 +117,18 @@ $("materialFiles").addEventListener("change", async event => {
         doc.querySelectorAll("p,div,br,li,tr,h1,h2,h3,section").forEach(node => node.append(document.createTextNode("\n")));
         text = doc.textContent;
       }
-      files.push({ name: file.name, text });
+      if (new TextEncoder().encode(text).length > 5 * 1024 * 1024) throw new Error(file.name + " exceeds 5 MB of extracted text.");
+      // Save one extracted file per message: never transmit a 50-MB batch through runtime messaging.
+      const { library } = await materialRequest("ADD_MATERIALS", { files: [{ name: file.name, text }], acceptsExcerpts: $("allowMaterialExcerpts").checked });
+      renderMaterials(library);
+      imported++;
     }
-    await changeMaterials("ADD_MATERIALS", { files, acceptsExcerpts: true });
+    show($("materialStatus"), imported + " document(s) saved locally · materials first", "success");
   } catch (error) {
-    show($("materialStatus"), error.message, "error");
+    show($("materialStatus"), (imported ? imported + " document(s) saved. " : "") + error.message, "error");
+  } finally {
+    materialImporting = false;
+    $("materialFiles").disabled = $("clearMaterials").disabled = false;
     event.target.value = "";
   }
 });

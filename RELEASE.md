@@ -2,6 +2,14 @@
 
 The source is published under the [MIT license](LICENSE) for unpacked installation. RightPick is independent of Kahoot and is not listed on the Chrome Web Store.
 
+## 2.12.0
+
+- Imports selectable-text PDFs locally using bundled Mozilla PDF.js 6.5.438, with page progress and clear password, scanned-document and size errors. PDF bytes never go to AI file-upload APIs. No npm install or remote parser is required.
+- Raises the library limit to 100 files / 50 MB of extracted text, with 5 MB per text document and 50 MB per source upload. PDFs may have up to 1,500 pages. Adds unlimitedStorage to support the larger local library; imports save one document per message.
+- Caches local materials in the worker and uses an inverted word index to avoid rereading and rescanning large libraries for each question. Earlier material libraries carry over in the same browser profile.
+- Includes the response, Claude and release improvements from 2.11.1. Scanned PDFs still require OCR outside RightPick.
+- Completes the OneDrive Desktop installer correction while retaining junction and symlink rejection.
+
 ## 2.11.1
 
 - Adds downloadable GitHub Releases with offline installer ZIPs, versioned notes and SHA-256 checksums. Tagged releases publish only after Windows, Linux and macOS checks succeed.

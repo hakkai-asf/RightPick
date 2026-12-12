@@ -147,7 +147,7 @@ if not defined attributes exit /b 0
 if defined requireFile if /i "%attributes:~0,1%"=="d" exit /b 1
 if "%attributes:l=%"=="%attributes%" exit /b 0
 rem OneDrive cloud placeholders are not path-redirecting junctions or symlinks.
-powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $tag = (& fsutil.exe reparsepoint query $env:entry 2>$null | Select-Object -First 1); if ($LASTEXITCODE -eq 0 -and $tag -match '0x9000[0-9a-f]01a') { exit 0 }; exit 1" >nul 2>nul
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; $data = @(& fsutil.exe reparsepoint query $env:entry 2>$null); if ($LASTEXITCODE -eq 0 -and $data.Count -gt 0 -and $data[0] -match '0x9000[0-9a-f]01a') { exit 0 }; exit 1" >nul 2>nul
 if not errorlevel 1 exit /b 0
 echo Refusing to use a linked path: "%entry%". 1>&2
 exit /b 1

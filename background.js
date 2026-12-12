@@ -28,10 +28,13 @@ let settingsMigration;
 let activeSolves = new AbortController();
 let recentQuestionImage;
 let materialIndex;
+let libraryCache;
 const researchFlights = new Map();
 
 async function getLibrary() {
-  return (await chrome.storage.local.get("materials")).materials || { revision: "empty", files: [] };
+  return libraryCache ??= chrome.storage.local.get("materials")
+    .then(data => data.materials || { revision: "empty", files: [] })
+    .catch(error => { libraryCache = undefined; throw error; });
 }
 
 async function manageMaterials(message) {
@@ -42,21 +45,22 @@ async function manageMaterials(message) {
     if (message.type === "ADD_MATERIALS") {
       if (message.acceptsExcerpts !== true) throw new Error("Allow relevant passages to be sent to your AI before attaching materials.");
       if (!Array.isArray(message.files) || !message.files.length || message.files.length > MATERIAL_LIMITS.files) {
-        throw new Error("Choose between 1 and 20 text documents.");
+        throw new Error("Choose between 1 and 100 documents.");
       }
       const additions = message.files.map(file => {
-        if (typeof file?.name !== "string" || !/\.(txt|md|markdown|csv|json|html?)$/i.test(file.name) ||
+        if (typeof file?.name !== "string" || !/\.(pdf|txt|md|markdown|csv|json|html?)$/i.test(file.name) ||
             file.name.length > 180 || typeof file.text !== "string" || !file.text.trim() ||
             /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(file.text) || materialBytes(file.text) > MATERIAL_LIMITS.perFile) {
-          throw new Error("Use readable TXT, Markdown, CSV, JSON or HTML, up to 350 KB of text per file.");
+          throw new Error("Use locally extracted PDF text, TXT, Markdown, CSV, JSON or HTML, up to 5 MB of text per file.");
         }
-        return { id: crypto.randomUUID(), name: file.name, text: file.text.trim() };
+        const text = file.text.trim();
+        return { id: crypto.randomUUID(), name: file.name, text, bytes: materialBytes(text) };
       });
       // An attachment with the same name replaces the earlier version atomically.
       if (new Set(additions.map(file => file.name)).size !== additions.length) throw new Error("Choose distinct file names.");
       files = [...files.filter(old => !additions.some(file => file.name === old.name)), ...additions];
-      if (files.length > MATERIAL_LIMITS.files || files.reduce((sum, file) => sum + materialBytes(file.text), 0) > MATERIAL_LIMITS.total) {
-        throw new Error("Materials library is limited to 20 files and 2 MB of text. Remove a file first.");
+      if (files.length > MATERIAL_LIMITS.files || files.reduce((sum, file) => sum + (file.bytes ?? materialBytes(file.text)), 0) > MATERIAL_LIMITS.total) {
+        throw new Error("Materials library is limited to 100 files and 50 MB of text. Remove a file first.");
       }
     } else if (message.type === "REMOVE_MATERIAL") {
       if (typeof message.id !== "string") throw new Error("Choose a document to remove.");
@@ -65,6 +69,7 @@ async function manageMaterials(message) {
     else throw new Error("Unknown materials request.");
     const next = { revision: crypto.randomUUID(), files };
     await chrome.storage.local.set({ materials: next });
+    libraryCache = Promise.resolve(next);
     materialIndex = undefined;
     activeSolves.abort();
     activeSolves = new AbortController();

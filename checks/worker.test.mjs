@@ -342,9 +342,9 @@ test("no attachments uses web search and labels the knowledge fallback honestly 
 test("material mutations require consent, enforce size limits, replace names atomically and remove data", async () => {
   const worker = boot();
   assert.equal((await worker.send({ type: "ADD_MATERIALS", files: [studyFile] })).ok, false);
-  assert.equal((await worker.send({ type: "ADD_MATERIALS", files: [{ name: "scan.pdf", text: "fake" }], acceptsExcerpts: true })).ok, false);
+  assert.equal((await worker.send({ type: "ADD_MATERIALS", files: [{ name: "scan.docx", text: "fake" }], acceptsExcerpts: true })).ok, false);
   await worker.send({ type: "ADD_MATERIALS", files: [studyFile], acceptsExcerpts: true });
-  const invalid = await worker.send({ type: "ADD_MATERIALS", files: [{ name: "huge.txt", text: "a".repeat(350001) }], acceptsExcerpts: true });
+  const invalid = await worker.send({ type: "ADD_MATERIALS", files: [{ name: "huge.txt", text: "a".repeat(5 * 1024 * 1024 + 1) }], acceptsExcerpts: true });
   assert.equal(invalid.ok, false);
   const replacement = { ...studyFile, text: "The red planet is Mars." };
   const changed = await worker.send({ type: "ADD_MATERIALS", files: [replacement], acceptsExcerpts: true });
@@ -486,4 +486,19 @@ test("Claude text requests disable default-model thinking, while search preserve
   vm.runInContext(`enableWebSearch('anthropic',request)`,context);
   assert.equal(request.body.thinking.type,'adaptive');
   assert.ok(request.body.max_tokens>=3072);
+});
+
+test("larger text imports and PDF extracts persist locally with the new 100-file bound",async()=>{
+  const worker=boot();
+  const large={name:'course.pdf',text:'Mars is the red planet.\n'.repeat(50000)};
+  assert.ok(new TextEncoder().encode(large.text).length>1000000);
+  const result=await worker.send({type:'ADD_MATERIALS',files:[large],acceptsExcerpts:true});
+  assert.equal(result.ok,true,result.error);
+  assert.ok(result.library.files[0].bytes>1000000);
+  const extras=Array.from({length:99},(_,i)=>({name:'notes-'+i+'.txt',text:'Supplemental study material '+i}));
+  assert.equal((await worker.send({type:'ADD_MATERIALS',files:extras,acceptsExcerpts:true})).library.files.length,100);
+  const overflow=await worker.send({type:'ADD_MATERIALS',files:[{name:'overflow.txt',text:'Overflow note'}],acceptsExcerpts:true});
+  assert.equal(overflow.ok,false);
+  assert.match(overflow.error,/100 files/);
+  assert.equal((await worker.send({type:'GET_MATERIALS'})).library.files.length,100);
 });

@@ -5,6 +5,7 @@ RightPick helps the user identify a possible answer from a visible player questi
 | Access | Purpose |
 | --- | --- |
 | `storage` | Saves encrypted provider keys, settings, model choices, locally extracted material text, and the data-notice acknowledgment. Holds counters and short-lived setup authorization in session storage. |
+| `unlimitedStorage` | Lets the local materials library exceed Chrome's default quota. RightPick still caps its library at 100 files / 50 MB of extracted text; this does not grant access to websites or arbitrary disk files. |
 | `scripting` | Mounts the dashboard after a toolbar click and reconnects RightPick to already-open player tabs after extension startup or reload. |
 | `activeTab` | Temporarily gives RightPick access to the selected tab after an explicit toolbar click. On other sites the floating dashboard does not read or transmit site content. |
 | `https://kahoot.it/*` | Displays the dashboard and reads visible player question text and choices while RightPick is running. |
